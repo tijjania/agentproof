@@ -1,14 +1,46 @@
-"""SQLAlchemy engine/session setup. SQLite by default, Postgres via DATABASE_URL."""
+"""SQLAlchemy engine/session setup. SQLite by default, Postgres via DATABASE_URL.
+
+Production (Render + Neon PostgreSQL): set DATABASE_URL to the Neon
+connection string, e.g.
+  postgresql://<user>:<password>@<host>/<db>?sslmode=require
+No credentials live in this repo — DATABASE_URL comes from the environment
+(Render dashboard / Neon console). Neon requires SSL; if the URL carries no
+sslmode parameter we add sslmode=require here.
+"""
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import DATABASE_URL
 
-connect_args = {}
-if DATABASE_URL.startswith("sqlite"):
-    connect_args = {"check_same_thread": False}
 
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+def _normalize_database_url(url: str) -> tuple[str, dict]:
+    """Normalise a Postgres URL for SQLAlchemy + Neon, or pass SQLite through."""
+    if url.startswith("sqlite"):
+        return url, {"check_same_thread": False}
+    # Heroku/Neon-style postgres:// is not a SQLAlchemy dialect name.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql"):
+        parsed = urlparse(url)
+        query = dict(parse_qsl(parsed.query))
+        # Neon enforces TLS; default to sslmode=require when unset.
+        query.setdefault("sslmode", "require")
+        url = urlunparse(parsed._replace(query=urlencode(query)))
+        return url, {}
+    return url, {}
+
+
+DATABASE_URL_NORMALIZED, connect_args = _normalize_database_url(DATABASE_URL)
+
+engine = create_engine(
+    DATABASE_URL_NORMALIZED,
+    connect_args=connect_args,
+    # Neon (and Render) close idle connections; verify before reuse.
+    pool_pre_ping=True,
+    pool_recycle=300,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 

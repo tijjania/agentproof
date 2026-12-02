@@ -1,4 +1,5 @@
 """AgentProof backend — FastAPI app factory + entrypoint."""
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -40,9 +41,23 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Production frontend (Vercel) + local dev. Extend with CORS_ORIGINS
+# (comma-separated) if another frontend origin is added later.
+ALLOWED_ORIGINS = [
+    "https://frontend-lemon-phi-92.vercel.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+_extra_origins = [
+    o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()
+]
+for _origin in _extra_origins:
+    if _origin not in ALLOWED_ORIGINS:
+        ALLOWED_ORIGINS.append(_origin)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

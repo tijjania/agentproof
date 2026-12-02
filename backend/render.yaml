@@ -1,0 +1,18 @@
+# AgentProof backend — Render deployment (Neon PostgreSQL).
+# No secrets in this file: set DATABASE_URL and SECRET_KEY in the
+# Render dashboard (Environment). DATABASE_URL is the Neon connection
+# string, e.g. postgresql://<user>:<password>@<host>/<db>?sslmode=require
+services:
+  - type: web
+    name: agentproof-backend
+    env: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: PYTHON_VERSION
+        value: 3.12.3
