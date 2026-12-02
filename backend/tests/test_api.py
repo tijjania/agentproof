@@ -1,0 +1,358 @@
+"""AgentProof backend tests — pytest.
+
+Run: cd backend && python -m pytest tests/ -v
+Uses a throwaway SQLite DB; Meta Earth calls are mocked except one live test
+that skips when the network is unreachable.
+"""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from eth_account import Account
+from eth_account.messages import encode_defunct
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app import metaearth  # noqa: E402
+from app.database import Base, get_db  # noqa: E402
+from app.main import app  # noqa: E402
+
+TEST_DB = Path(__file__).resolve().parent / "test_agentproof.db"
+TEST_URL = f"sqlite:///{TEST_DB}"
+engine = create_engine(TEST_URL, connect_args={"check_same_thread": False})
+TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def _override_db():
+    db = TestingSession()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+app.dependency_overrides[get_db] = _override_db
+
+OWNER = Account.create()
+OWNER2 = Account.create()
+AGENT_WALLET = Account.create()
+
+
+def _auth_headers(acct):
+    with TestClient(app) as client:
+        r = client.post("/api/v1/auth/nonce", json={"wallet_address": acct.address})
+        assert r.status_code == 200, r.text
+        msg = r.json()["message"]
+        sig = acct.sign_message(encode_defunct(text=msg)).signature.hex()
+        r = client.post(
+            "/api/v1/auth/verify",
+            json={"wallet_address": acct.address, "message": msg, "signature": sig},
+        )
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.fixture(scope="module")
+def client():
+    if TEST_DB.exists():
+        TEST_DB.unlink()
+    Base.metadata.create_all(bind=engine)
+    with TestClient(app) as c:
+        yield c
+    Base.metadata.drop_all(bind=engine)
+    if TEST_DB.exists():
+        TEST_DB.unlink()
+
+
+@pytest.fixture(scope="module")
+def owner_headers():
+    return _auth_headers(OWNER)
+
+
+@pytest.fixture(scope="module")
+def agent_id(client, owner_headers):
+    r = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Test Agent",
+            "description": "pytest agent",
+            "agent_wallet": AGENT_WALLET.address,
+            "category": "test",
+            "approval_threshold": 1,
+            "owners": [OWNER.address, OWNER2.address],
+        },
+        headers=owner_headers,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert "metaearth" in body
+
+
+def test_metaearth_status_mocked(client, monkeypatch):
+    monkeypatch.setattr(
+        metaearth,
+        "fetch_status",
+        lambda: {
+            "chain_id": "mechain_400-1",
+            "latest_block_height": 5639000,
+            "latest_block_hash": "ABCDEF",
+            "latest_block_time": "2026-12-02T21:40:00Z",
+            "catching_up": False,
+            "node_moniker": "node2",
+            "app_version": "me-hub v2.0.18",
+            "rpc_url": "https://beta-hub-26657.explorer-testnet.me",
+            "rest_url": "https://beta-hub-1317.explorer-testnet.me",
+            "explorer_url": "https://www.explorer-testnet.me",
+        },
+    )
+    r = client.get("/api/v1/metaearth/status")
+    assert r.status_code == 200
+    assert r.json()["chain_id"] == "mechain_400-1"
+    assert r.json()["latest_block_height"] == 5639000
+
+
+def test_metaearth_status_live():
+    """Real network check — skips when Meta Earth is unreachable."""
+    try:
+        s = metaearth.fetch_status(force=True)
+    except metaearth.MetaEarthUnavailable:
+        pytest.skip("Meta Earth testnet unreachable")
+    assert s["chain_id"] == "mechain_400-1"
+    assert s["latest_block_height"] > 5_000_000
+
+
+def test_auth_nonce_and_verify_roundtrip(client):
+    acct = Account.create()
+    r = client.post("/api/v1/auth/nonce", json={"wallet_address": acct.address})
+    assert r.status_code == 200
+    msg = r.json()["message"]
+    sig = acct.sign_message(encode_defunct(text=msg)).signature.hex()
+    r = client.post(
+        "/api/v1/auth/verify",
+        json={"wallet_address": acct.address, "message": msg, "signature": sig},
+    )
+    assert r.status_code == 200
+    assert r.json()["token_type"] == "bearer"
+    # Replaying the same nonce must fail.
+    r = client.post(
+        "/api/v1/auth/verify",
+        json={"wallet_address": acct.address, "message": msg, "signature": sig},
+    )
+    assert r.status_code == 401
+
+
+def test_auth_bad_signature_rejected(client):
+    acct = Account.create()
+    other = Account.create()
+    r = client.post("/api/v1/auth/nonce", json={"wallet_address": acct.address})
+    msg = r.json()["message"]
+    sig = other.sign_message(encode_defunct(text=msg)).signature.hex()
+    r = client.post(
+        "/api/v1/auth/verify",
+        json={"wallet_address": acct.address, "message": msg, "signature": sig},
+    )
+    assert r.status_code == 401
+
+
+def test_create_and_list_agents(client, owner_headers, agent_id):
+    r = client.get("/api/v1/agents", headers=owner_headers)
+    assert r.status_code == 200
+    assert any(a["id"] == agent_id for a in r.json())
+    r = client.get(f"/api/v1/agents/{agent_id}")
+    assert r.status_code == 200
+    assert r.json()["name"] == "Test Agent"
+    assert r.json()["reputation_score"] == 50.0
+
+
+def test_patch_agent_owner_only(client, owner_headers, agent_id):
+    r = client.patch(
+        f"/api/v1/agents/{agent_id}",
+        json={"description": "updated by owner"},
+        headers=owner_headers,
+    )
+    assert r.status_code == 200
+    assert r.json()["description"] == "updated by owner"
+    stranger = _auth_headers(Account.create())
+    r = client.patch(
+        f"/api/v1/agents/{agent_id}",
+        json={"description": "hacked"},
+        headers=stranger,
+    )
+    assert r.status_code == 403
+
+
+def test_log_activity_hash_chain_and_verify(client, owner_headers, agent_id):
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "web_search",
+            "description": "first action",
+            "severity": "info",
+            "payload": {"query": "hello"},
+        },
+        headers=owner_headers,
+    )
+    assert r.status_code == 201, r.text
+    first = r.json()
+    assert first["prev_hash"] == "0" * 64
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "summarize_document",
+            "description": "second action",
+            "severity": "info",
+            "payload": {"doc": "x"},
+        },
+        headers=owner_headers,
+    )
+    second = r.json()
+    assert second["prev_hash"] == first["record_hash"]
+    r = client.get(f"/api/v1/activities/{first['id']}/verify")
+    assert r.status_code == 200
+    assert r.json()["valid"] is True
+    assert r.json()["record_hash"] == first["record_hash"]
+
+
+def test_anchor_checkpoint_honest(client, owner_headers, agent_id, monkeypatch):
+    monkeypatch.setattr(
+        metaearth,
+        "fetch_latest_block_checkpoint",
+        lambda: {
+            "height": 5639999,
+            "hash": "DEADBEEF==",
+            "time": "2026-12-02T21:45:00Z",
+            "chain_id": "mechain_400-1",
+        },
+    )
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={"action_type": "publish_summary", "description": "to anchor",
+              "severity": "info", "payload": {}},
+        headers=owner_headers,
+    )
+    act_id = r.json()["id"]
+    r = client.post(f"/api/v1/activities/{act_id}/anchor", headers=owner_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "checkpointed"
+    assert body["me_block_height"] == 5639999
+    assert body["me_block_hash"] == "DEADBEEF=="
+    assert body["tx_hash"] is None  # honest: no broadcast happened
+
+
+def test_approval_vote_reaching_threshold_approves_activity(
+    client, owner_headers, agent_id
+):
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "transfer_funds",
+            "description": "needs approval",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {"amount": 10},
+        },
+        headers=owner_headers,
+    )
+    assert r.status_code == 201, r.text
+    act = r.json()
+    assert act["status"] == "pending_approval"
+    r = client.get("/api/v1/approvals?status=pending")
+    approvals = [a for a in r.json() if a["activity_id"] == act["id"]]
+    assert len(approvals) == 1
+    ap = approvals[0]
+    r = client.post(
+        f"/api/v1/approvals/{ap['id']}/vote",
+        json={"decision": "approve"},
+        headers=owner_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "approved"
+    r = client.get(f"/api/v1/agents/{agent_id}/activities")
+    updated = [a for a in r.json() if a["id"] == act["id"]][0]
+    assert updated["status"] == "approved"
+
+
+def test_reputation_recompute(client, owner_headers, agent_id):
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/reputation/recompute", headers=owner_headers
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    # 50 + verified actions (capped 20) + 2 per granted approval
+    assert body["score"] >= 50
+    assert body["verified_actions"] >= 2
+    assert body["approvals_granted"] >= 1
+
+
+def test_critical_activity_creates_critical_alert(client, owner_headers, agent_id):
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "unauthorized_access_attempt",
+            "description": "critical test",
+            "severity": "critical",
+            "payload": {},
+        },
+        headers=owner_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["status"] == "pending_approval"
+    r = client.get(f"/api/v1/risk/alerts?agent_id={agent_id}")
+    assert r.status_code == 200
+    assert any(a["level"] == "critical" for a in r.json())
+
+
+def test_public_verify_no_auth(client, agent_id):
+    r = client.get(f"/api/v1/verify/{agent_id}")
+    assert r.status_code == 200
+    assert r.json()["agent"]["id"] == agent_id
+    assert "reputation_score" in r.json()
+
+
+def test_api_key_ingest(client, owner_headers, agent_id):
+    r = client.post(
+        "/api/v1/api-keys",
+        json={"name": "ingest-test", "scopes": ["activities:write"]},
+        headers=owner_headers,
+    )
+    assert r.status_code == 201, r.text
+    key = r.json()["api_key"]
+    assert key.startswith("ap_")
+    # Ingest with the API key and no bearer token.
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={"action_type": "health_check", "description": "via api key",
+              "severity": "info", "payload": {}},
+        headers={"X-API-Key": key},
+    )
+    assert r.status_code == 201, r.text
+    # Bad key rejected.
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={"action_type": "health_check", "description": "bad key",
+              "severity": "info", "payload": {}},
+        headers={"X-API-Key": "ap_boguskey123"},
+    )
+    assert r.status_code == 401
+
+
+def test_analytics_overview(client, agent_id):
+    r = client.get("/api/v1/analytics/overview")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total_agents"] >= 1
+    assert body["total_activities"] >= 1
+    assert len(body["activities_by_day"]) == 7
+    assert "risk_breakdown" in body
