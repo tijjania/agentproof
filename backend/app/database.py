@@ -6,6 +6,14 @@ connection string, e.g.
 No credentials live in this repo — DATABASE_URL comes from the environment
 (Render dashboard / Neon console). Neon requires SSL; if the URL carries no
 sslmode parameter we add sslmode=require here.
+
+Driver (do not change one without the other): the Postgres dialect is
+pinned to Psycopg 3 (``postgresql+psycopg://``) and requirements.txt
+installs ``psycopg[binary]>=3.2``. In SQLAlchemy 2.0 a bare
+``postgresql://`` URL also defaults to the Psycopg 3 dialect, so
+installing only psycopg2-binary fails at import with
+``ModuleNotFoundError: No module named 'psycopg'`` — that was the Render
+failure this pin fixes.
 """
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -16,13 +24,24 @@ from .config import DATABASE_URL
 
 
 def _normalize_database_url(url: str) -> tuple[str, dict]:
-    """Normalise a Postgres URL for SQLAlchemy + Neon, or pass SQLite through."""
+    """Normalise a Postgres URL for SQLAlchemy + Neon, or pass SQLite through.
+
+    The dialect is pinned to Psycopg 3 (``postgresql+psycopg://``) so the
+    driver in requirements.txt is the one SQLAlchemy actually loads.
+    Accepts Neon/Heroku-style ``postgres://``, bare ``postgresql://``, and
+    a stale ``postgresql+psycopg2://`` URL (converted — psycopg2 is no
+    longer a dependency).
+    """
     if url.startswith("sqlite"):
         return url, {"check_same_thread": False}
     # Heroku/Neon-style postgres:// is not a SQLAlchemy dialect name.
     if url.startswith("postgres://"):
-        url = "postgresql://" + url[len("postgres://"):]
-    if url.startswith("postgresql"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql+psycopg2://"):
+        url = "postgresql+psycopg://" + url[len("postgresql+psycopg2://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    if url.startswith("postgresql+psycopg://"):
         parsed = urlparse(url)
         query = dict(parse_qsl(parsed.query))
         # Neon enforces TLS; default to sslmode=require when unset.
