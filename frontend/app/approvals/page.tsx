@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, type Approval } from "../../lib/api";
-import { demoApprovals } from "../../lib/demo";
+import { getDemoApprovals } from "../../lib/demo";
 import { ApprovalCard } from "../../components/ApprovalCard";
 
 export default function ApprovalsPage() {
@@ -17,7 +17,8 @@ export default function ApprovalsPage() {
       setOffline(false);
     } catch {
       setOffline(true);
-      setApprovals(filter === "all" ? demoApprovals : demoApprovals.filter((a) => a.status === filter));
+      const demo = getDemoApprovals();
+      setApprovals(filter === "all" ? demo : demo.filter((a) => a.status === filter));
     } finally {
       setLoading(false);
     }

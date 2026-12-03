@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, getWallet, API_URL, type ApiKey } from "../../lib/api";
+import { api, formatDateTime, getWallet, API_URL, type ApiKey } from "../../lib/api";
 
 const SCOPES = ["activities:write", "agents:read", "activities:read", "approvals:read"];
 
@@ -125,8 +125,8 @@ export default function SettingsPage() {
                       <td>{k.name}</td>
                       <td><code>{k.key_prefix}…</code></td>
                       <td className="muted small">{k.scopes.join(", ")}</td>
-                      <td className="muted small">{new Date(k.created_at).toLocaleString()}</td>
-                      <td className="muted small">{k.last_used_at ? new Date(k.last_used_at).toLocaleString() : "never"}</td>
+                      <td className="muted small">{formatDateTime(k.created_at)}</td>
+                      <td className="muted small">{k.last_used_at ? formatDateTime(k.last_used_at) : "never"}</td>
                       <td><button className="btn btn-danger btn-small" onClick={() => revoke(k.id)}>Revoke</button></td>
                     </tr>
                   ))}

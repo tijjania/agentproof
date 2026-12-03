@@ -8,9 +8,17 @@ export function TopBar() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // Whether an injected wallet (MetaMask) exists. MUST NOT be read during
+  // render: on the server window.ethereum is absent, but on a client with
+  // MetaMask it exists — rendering the "Connect Wallet" button only on the
+  // client produced a different first render from the server HTML, i.e. a
+  // React hydration mismatch (#418/#423/#425) on every page. It starts
+  // false on both sides and is set in an effect after hydration.
+  const [hasInjected, setHasInjected] = useState(false);
 
   useEffect(() => {
     setWalletState(getWallet());
+    setHasInjected(hasInjectedWallet());
     api.metaearthStatus()
       .then(() => setOnline(true))
       .catch(() => setOnline(false));
@@ -49,7 +57,7 @@ export function TopBar() {
           </>
         ) : (
           <>
-            {hasInjectedWallet() ? (
+            {hasInjected ? (
               <button className="btn btn-primary btn-small" disabled={busy} onClick={() => connect(true)}>
                 {busy ? "Connecting…" : "Connect Wallet"}
               </button>

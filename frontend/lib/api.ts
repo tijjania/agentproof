@@ -262,6 +262,41 @@ export function shortHash(hash: string): string {
   return hash.length > 16 ? `${hash.slice(0, 10)}…${hash.slice(-6)}` : hash;
 }
 
+/**
+ * Deterministic date/time formatting for rendering.
+ *
+ * Plain `toLocaleString()` uses the runtime's default locale and timezone,
+ * so the Vercel server (UTC) and a visitor's browser (their local timezone)
+ * produce different text for the same timestamp — a hydration mismatch.
+ * Pinning an explicit locale AND timezone makes the output identical
+ * everywhere. All rendered timestamps are UTC.
+ */
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("en-US", {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }) + " UTC";
+}
+
+/** Deterministic number formatting (grouping separators also vary by locale). */
+export function formatNumber(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/**
+ * Relative time ("5m ago"). Depends on Date.now(), so it is only stable
+ * after hydration: use the <RelativeTime> component, which renders the
+ * deterministic formatDateTime() on the server / first render and switches
+ * to timeAgo() in an effect. Never call timeAgo() directly during render.
+ */
 export function timeAgo(iso: string): string {
   const d = new Date(iso).getTime();
   if (Number.isNaN(d)) return iso;

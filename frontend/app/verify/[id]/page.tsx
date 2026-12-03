@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, shortAddr, shortHash, type PublicVerification } from "../../../lib/api";
-import { demoAgentById, demoActivities, demoReputations } from "../../../lib/demo";
+import { api, formatDateTime, shortAddr, shortHash, type PublicVerification } from "../../../lib/api";
+import { demoAgentById, getDemoActivities, getDemoReputation } from "../../../lib/demo";
 import { ReputationGauge, RiskBadge, StatusBadge } from "../../../components/ui";
 import Link from "next/link";
 
@@ -25,8 +25,8 @@ export default function VerifyPage() {
           setOffline(true);
           setData({
             agent: demo,
-            reputation: demoReputations[id] ?? { agent_id: id, score: demo.reputation_score, verified_actions: 0, flagged_actions: 0, approvals_granted: 0, approvals_denied: 0, last_computed: demo.created_at },
-            recent_activities: demoActivities.filter((a) => a.agent_id === id),
+            reputation: getDemoReputation(id) ?? { agent_id: id, score: demo.reputation_score, verified_actions: 0, flagged_actions: 0, approvals_granted: 0, approvals_denied: 0, last_computed: demo.created_at },
+            recent_activities: getDemoActivities().filter((a) => a.agent_id === id),
           });
         } else {
           setNotFound(true);
@@ -70,8 +70,8 @@ export default function VerifyPage() {
             <dt>Owner wallet</dt><dd><code>{shortAddr(agent.owner_wallet)}</code></dd>
             <dt>Category</dt><dd>{agent.category}</dd>
             <dt>Approval threshold</dt><dd>{agent.approval_threshold}</dd>
-            <dt>Verified at</dt><dd>{agent.verified_at ? new Date(agent.verified_at).toLocaleString() : "Not verified"}</dd>
-            <dt>Registered</dt><dd>{new Date(agent.created_at).toLocaleString()}</dd>
+            <dt>Verified at</dt><dd>{agent.verified_at ? formatDateTime(agent.verified_at) : "Not verified"}</dd>
+            <dt>Registered</dt><dd>{formatDateTime(agent.created_at)}</dd>
           </dl>
         </div>
         <div className="card">
@@ -97,7 +97,7 @@ export default function VerifyPage() {
                     <td><code>{a.action_type}</code></td>
                     <td>{a.description}</td>
                     <td><code title={a.record_hash}>{shortHash(a.record_hash)}</code></td>
-                    <td className="muted small">{new Date(a.created_at).toLocaleString()}</td>
+                    <td className="muted small">{formatDateTime(a.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, type Agent } from "../../lib/api";
-import { demoAgents } from "../../lib/demo";
+import { getDemoAgents } from "../../lib/demo";
 import { ScoreBar, RiskBadge, StatusBadge } from "../../components/ui";
 import Link from "next/link";
 
@@ -17,7 +17,7 @@ export default function ReputationPage() {
         setAgents([...list].sort((a, b) => b.reputation_score - a.reputation_score));
       } catch {
         setOffline(true);
-        setAgents([...demoAgents].sort((a, b) => b.reputation_score - a.reputation_score));
+        setAgents([...getDemoAgents()].sort((a, b) => b.reputation_score - a.reputation_score));
       } finally {
         setLoading(false);
       }

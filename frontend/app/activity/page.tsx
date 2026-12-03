@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Activity, type Agent } from "../../lib/api";
-import { demoActivities, demoAgents } from "../../lib/demo";
+import { getDemoActivities, getDemoAgents } from "../../lib/demo";
 import { ActivityTable } from "../../components/ActivityTable";
 
 export default function ActivityPage() {
   const [activities, setActivities] = useState<Activity[]>([]);
-  const [agents, setAgents] = useState<Agent[]>(demoAgents);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [severity, setSeverity] = useState("");
@@ -19,8 +19,8 @@ export default function ActivityPage() {
         setActivities(acts); setAgents(ags);
       } catch {
         setOffline(true);
-        setActivities(demoActivities);
-        setAgents(demoAgents);
+        setActivities(getDemoActivities());
+        setAgents(getDemoAgents());
       } finally {
         setLoading(false);
       }

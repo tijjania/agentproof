@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, EXPLORER_URL, shortHash, timeAgo, type Anchor, type MetaEarthStatus } from "../../lib/api";
-import { demoAnchors, demoMetaEarth } from "../../lib/demo";
+import { api, EXPLORER_URL, formatDateTime, formatNumber, shortHash, type Anchor, type MetaEarthStatus } from "../../lib/api";
+import { RelativeTime } from "../../components/RelativeTime";
+import { getDemoAnchors, getDemoMetaEarth } from "../../lib/demo";
 
 export default function BlockchainPage() {
   const [me, setMe] = useState<MetaEarthStatus | null>(null);
@@ -19,9 +20,10 @@ export default function BlockchainPage() {
         setLatestHeight(txs.latest_block_height);
       } catch {
         setOffline(true);
-        setMe(demoMetaEarth);
-        setAnchors(demoAnchors);
-        setLatestHeight(demoMetaEarth.latest_block_height);
+        const demo = getDemoMetaEarth();
+        setMe(demo);
+        setAnchors(getDemoAnchors());
+        setLatestHeight(demo.latest_block_height);
       } finally {
         setLoading(false);
       }
@@ -42,9 +44,9 @@ export default function BlockchainPage() {
                 <dl className="kv">
                   <dt>Chain ID</dt><dd>{me.chain_id}</dd>
                   <dt>Status</dt><dd className={me.catching_up ? "health-bad" : "health-ok"}>{me.catching_up ? "Catching up" : "● Live — not catching up"}</dd>
-                  <dt>Latest block</dt><dd>{me.latest_block_height.toLocaleString()}</dd>
+                  <dt>Latest block</dt><dd>{formatNumber(me.latest_block_height)}</dd>
                   <dt>Block hash</dt><dd><code>{shortHash(me.latest_block_hash)}</code></dd>
-                  <dt>Block time</dt><dd>{new Date(me.latest_block_time).toLocaleString()}</dd>
+                  <dt>Block time</dt><dd>{formatDateTime(me.latest_block_time)}</dd>
                   <dt>Node</dt><dd>{me.node_moniker} · {me.app_version}</dd>
                   <dt>Tendermint RPC</dt><dd><a href={me.rpc_url} target="_blank" rel="noreferrer">{me.rpc_url}</a></dd>
                   <dt>REST</dt><dd><a href={me.rest_url} target="_blank" rel="noreferrer">{me.rest_url}</a></dd>
@@ -67,7 +69,7 @@ export default function BlockchainPage() {
 
           <div className="card mt">
             <h2>Anchors &amp; transactions ({anchors.length})</h2>
-            <p className="muted small">Latest checkpointed block: {latestHeight ? latestHeight.toLocaleString() : "—"}</p>
+            <p className="muted small">Latest checkpointed block: {latestHeight ? formatNumber(latestHeight) : "—"}</p>
             {anchors.length === 0 ? <p className="muted">No anchors yet. Anchor an activity from an agent detail page.</p> : (
               <div className="table-wrap">
                 <table className="table">
@@ -77,7 +79,7 @@ export default function BlockchainPage() {
                       <tr key={a.id}>
                         <td><code>{a.activity_id.slice(0, 18)}…</code></td>
                         <td><code title={a.record_hash}>{shortHash(a.record_hash)}</code></td>
-                        <td>{a.me_block_height ? a.me_block_height.toLocaleString() : "—"}</td>
+                        <td>{a.me_block_height ? formatNumber(a.me_block_height) : "—"}</td>
                         <td><code title={a.me_block_hash ?? ""}>{a.me_block_hash ? shortHash(a.me_block_hash) : "—"}</code></td>
                         <td>
                           {a.tx_hash ? (
@@ -87,7 +89,7 @@ export default function BlockchainPage() {
                           )}
                         </td>
                         <td><span className={`badge status-${a.status === "checkpointed" ? "pending" : a.status}`}>{a.status}</span></td>
-                        <td className="muted small">{timeAgo(a.created_at)}</td>
+                        <td className="muted small"><RelativeTime iso={a.created_at} /></td>
                       </tr>
                     ))}
                   </tbody>

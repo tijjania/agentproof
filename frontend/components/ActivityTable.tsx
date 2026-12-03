@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import type { Activity, Agent } from "../lib/api";
-import { api, shortAddr, shortHash, timeAgo } from "../lib/api";
+import { api, shortAddr, shortHash } from "../lib/api";
+import { RelativeTime } from "./RelativeTime";
 import { RiskBadge, StatusBadge } from "./ui";
 
 export function ActivityTable({ activities, agents, showAgent = true }: { activities: Activity[]; agents?: Agent[]; showAgent?: boolean }) {
@@ -48,7 +49,7 @@ export function ActivityTable({ activities, agents, showAgent = true }: { activi
               <td><RiskBadge level={a.severity === "info" ? "low" : a.severity === "warning" ? "medium" : "critical"} /></td>
               <td><StatusBadge status={a.status} /></td>
               <td><code title={a.record_hash}>{shortHash(a.record_hash)}</code></td>
-              <td className="muted small">{timeAgo(a.created_at)}</td>
+              <td className="muted small"><RelativeTime iso={a.created_at} /></td>
               <td>
                 <button className="btn btn-small" disabled={verifying === a.id} onClick={() => verify(a.id)}>
                   {verifying === a.id ? "Verifying…" : results[a.id] === undefined ? "Verify" : results[a.id] === true ? "✓ Valid" : results[a.id] === false ? "✗ Invalid" : "Backend offline"}

@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import type { Approval } from "../lib/api";
-import { api, shortAddr, timeAgo } from "../lib/api";
+import { api, shortAddr } from "../lib/api";
+import { RelativeTime } from "./RelativeTime";
 
 export function ApprovalCard({ approval, onVoted }: { approval: Approval; onVoted?: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -32,7 +33,7 @@ export function ApprovalCard({ approval, onVoted }: { approval: Approval; onVote
       <div className="approval-head">
         <div>
           <h3>{approval.title}</h3>
-          <div className="muted small">Requested by {shortAddr(approval.requested_by)} · {timeAgo(approval.created_at)}</div>
+          <div className="muted small">Requested by {shortAddr(approval.requested_by)} · <RelativeTime iso={approval.created_at} /></div>
         </div>
         <span className={`badge status-${approval.status}`}>{approval.status}</span>
       </div>

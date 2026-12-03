@@ -1,23 +1,27 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, timeAgo, type RiskAlert } from "../../lib/api";
-import { demoAlerts, demoAgents } from "../../lib/demo";
+import { api, type Agent, type RiskAlert } from "../../lib/api";
+import { RelativeTime } from "../../components/RelativeTime";
+import { getDemoAlerts, getDemoAgents } from "../../lib/demo";
 import { RiskBadge } from "../../components/ui";
 
 export default function RiskPage() {
   const [alerts, setAlerts] = useState<RiskAlert[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState("");
 
   async function load() {
     try {
-      const list = await api.listRiskAlerts();
+      const [list, ags] = await Promise.all([api.listRiskAlerts(), api.listAgents({ limit: 50 })]);
       setAlerts(list);
+      setAgents(ags);
       setOffline(false);
     } catch {
       setOffline(true);
-      setAlerts(demoAlerts);
+      setAlerts(getDemoAlerts());
+      setAgents(getDemoAgents());
     } finally {
       setLoading(false);
     }
@@ -35,7 +39,7 @@ export default function RiskPage() {
     }
   }
 
-  const agentName = (id: string) => demoAgents.find((a) => a.id === id)?.name ?? id;
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   return (
     <div>
@@ -49,7 +53,7 @@ export default function RiskPage() {
         ) : alerts.map((a) => (
           <div className="alert-row" key={a.id}>
             <div>
-              <div className="row gap"><RiskBadge level={a.level} /><strong>{agentName(a.agent_id)}</strong><span className="muted small">{timeAgo(a.created_at)}</span></div>
+              <div className="row gap"><RiskBadge level={a.level} /><strong>{agentName(a.agent_id)}</strong><span className="muted small"><RelativeTime iso={a.created_at} /></span></div>
               <div className="muted small" style={{ marginTop: 4 }}>Rule: <code>{a.rule}</code></div>
               <div style={{ marginTop: 4 }}>{a.message}</div>
             </div>

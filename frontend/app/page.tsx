@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, EXPLORER_URL, shortHash, type Activity, type AnalyticsOverview, type MetaEarthStatus } from "../lib/api";
-import { demoActivities, demoMetaEarth, demoOverview, demoAgents } from "../lib/demo";
+import { api, EXPLORER_URL, formatDateTime, formatNumber, shortHash, type Activity, type Agent, type AnalyticsOverview, type MetaEarthStatus } from "../lib/api";
+import { getDemoActivities, getDemoMetaEarth, getDemoOverview } from "../lib/demo";
 import { StatCard, RiskBadge } from "../components/ui";
 import { ActivityTable } from "../components/ActivityTable";
 
@@ -9,7 +9,7 @@ export default function OverviewPage() {
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [me, setMe] = useState<MetaEarthStatus | null>(null);
-  const [agents, setAgents] = useState<typeof demoAgents>(demoAgents);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -31,9 +31,9 @@ export default function OverviewPage() {
       } catch {
         if (cancelled) return;
         setOffline(true);
-        setOverview(demoOverview);
-        setActivities(demoActivities);
-        setMe(demoMetaEarth);
+        setOverview(getDemoOverview());
+        setActivities(getDemoActivities());
+        setMe(getDemoMetaEarth());
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -90,9 +90,9 @@ export default function OverviewPage() {
               {me ? (
                 <dl className="kv">
                   <dt>Chain</dt><dd>{me.chain_id} <span className={me.catching_up ? "health-bad" : "health-ok"}>{me.catching_up ? "catching up" : "● live"}</span></dd>
-                  <dt>Latest block</dt><dd>{me.latest_block_height.toLocaleString()}</dd>
+                  <dt>Latest block</dt><dd>{formatNumber(me.latest_block_height)}</dd>
                   <dt>Block hash</dt><dd><code>{shortHash(me.latest_block_hash)}</code></dd>
-                  <dt>Block time</dt><dd>{new Date(me.latest_block_time).toLocaleString()}</dd>
+                  <dt>Block time</dt><dd>{formatDateTime(me.latest_block_time)}</dd>
                   <dt>Node</dt><dd>{me.node_moniker} · {me.app_version}</dd>
                   <dt>Explorer</dt><dd><a href={EXPLORER_URL} target="_blank" rel="noreferrer">{EXPLORER_URL}</a></dd>
                 </dl>

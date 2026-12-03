@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, getWallet, shortAddr, type Activity, type Agent, type Reputation } from "../../../lib/api";
-import { demoActivities, demoAgentById, demoReputations } from "../../../lib/demo";
+import { api, formatDateTime, getWallet, shortAddr, type Activity, type Agent, type Reputation } from "../../../lib/api";
+import { demoAgentById, getDemoActivities, getDemoReputation } from "../../../lib/demo";
 import { ReputationGauge, RiskBadge, StatusBadge } from "../../../components/ui";
 import { ActivityTable } from "../../../components/ActivityTable";
 import Link from "next/link";
@@ -18,6 +18,14 @@ export default function AgentDetailPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [anchorBusy, setAnchorBusy] = useState<string | null>(null);
+  // Connected wallet, read from localStorage in an effect — never during
+  // render. The server has no localStorage (renders "none"); a client with
+  // a stored wallet would render its address, a hydration mismatch.
+  const [connectedWallet, setConnectedWallet] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConnectedWallet(getWallet());
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,8 +43,8 @@ export default function AgentDetailPage() {
         setOffline(true);
         const demo = demoAgentById(id);
         setAgent(demo ?? null);
-        setActivities(demoActivities.filter((x) => x.agent_id === id));
-        setReputation(demoReputations[id] ?? null);
+        setActivities(getDemoActivities().filter((x) => x.agent_id === id));
+        setReputation(getDemoReputation(id) ?? null);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -131,8 +139,8 @@ export default function AgentDetailPage() {
             <dt>Category</dt><dd>{agent.category}</dd>
             <dt>Approval threshold</dt><dd>{agent.approval_threshold} owner(s)</dd>
             <dt>Owners</dt><dd>{agent.owners.map((o) => <code key={o} style={{ marginRight: 6 }}>{shortAddr(o)}</code>)}</dd>
-            <dt>Verified at</dt><dd>{agent.verified_at ? new Date(agent.verified_at).toLocaleString() : "Not verified"}</dd>
-            <dt>Registered</dt><dd>{new Date(agent.created_at).toLocaleString()}</dd>
+            <dt>Verified at</dt><dd>{agent.verified_at ? formatDateTime(agent.verified_at) : "Not verified"}</dd>
+            <dt>Registered</dt><dd>{formatDateTime(agent.created_at)}</dd>
           </dl>
         </div>
         <div className="card">
@@ -143,13 +151,13 @@ export default function AgentDetailPage() {
               <dt>Flagged actions</dt><dd>{reputation.flagged_actions}</dd>
               <dt>Approvals granted</dt><dd>{reputation.approvals_granted}</dd>
               <dt>Approvals denied</dt><dd>{reputation.approvals_denied}</dd>
-              <dt>Last computed</dt><dd>{new Date(reputation.last_computed).toLocaleString()}</dd>
+              <dt>Last computed</dt><dd>{formatDateTime(reputation.last_computed)}</dd>
             </dl>
           ) : <p className="muted">No reputation record yet.</p>}
           <div className="row gap mt">
             <button className="btn btn-primary btn-small" disabled={busy || offline} onClick={verifyOwnership}>Verify ownership</button>
           </div>
-          <p className="muted small mt">Verify ownership: the agent wallet signs an EIP-191 challenge; the backend checks the signature against the registered agent wallet. Connected wallet: {getWallet() ? shortAddr(getWallet()!) : "none"}.</p>
+          <p className="muted small mt">Verify ownership: the agent wallet signs an EIP-191 challenge; the backend checks the signature against the registered agent wallet. Connected wallet: {connectedWallet ? shortAddr(connectedWallet) : "none"}.</p>
         </div>
       </div>
 

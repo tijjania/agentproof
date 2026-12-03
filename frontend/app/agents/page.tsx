@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { api, getWallet, type Agent } from "../../lib/api";
-import { demoAgents } from "../../lib/demo";
+import { getDemoAgents } from "../../lib/demo";
 import { AgentCard } from "../../components/ui";
 
 const CATEGORIES = ["trading", "moderation", "treasury", "research", "customer_support", "data", "other"];
@@ -25,7 +25,7 @@ export default function AgentsPage() {
       setOffline(false);
     } catch {
       setOffline(true);
-      setAgents(demoAgents);
+      setAgents(getDemoAgents());
     } finally {
       setLoading(false);
     }
