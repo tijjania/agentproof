@@ -108,13 +108,22 @@ def patch_agent(
     return agent_out(agent)
 
 
-@router.post("/{agent_id}/verify-ownership")
+@router.post("/{agent_id}/verify-ownership", response_model=AgentOut)
 def verify_ownership(
     agent_id: str,
     body: VerifyOwnershipIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """Verify ownership and return the FULL updated agent.
+
+    Previously this returned only {"verified", "agent_id", "verified_at"}.
+    The frontend typed that response as an Agent and rendered it as one,
+    so after a successful signature the page re-rendered with owners/name/
+    reputation_score missing and crashed on agent.owners.map(...). The
+    contract is now: success returns the complete AgentOut (verified_at
+    set, status "active"); failure is still 401 with a critical alert.
+    """
     agent = _get_agent_or_404(db, agent_id)
     _require_owner(agent, user)
     if verify_signature(agent.agent_wallet, body.message, body.signature):
@@ -123,7 +132,7 @@ def verify_ownership(
         db.commit()
         db.refresh(agent)
         audit(db, user.wallet_address, "agent.verify_ownership", f"agent:{agent.id}", {"verified": True})
-        return {"verified": True, "agent_id": agent.id, "verified_at": agent.verified_at}
+        return agent_out(agent)
     # Failed signature verify -> critical alert (contract risk rule)
     create_alert(
         db,

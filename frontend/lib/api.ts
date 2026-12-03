@@ -271,9 +271,10 @@ export function shortHash(hash: string): string {
  * Pinning an explicit locale AND timezone makes the output identical
  * everywhere. All rendered timestamps are UTC.
  */
-export function formatDateTime(iso: string): string {
+export function formatDateTime(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined || iso === "") return "—";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleString("en-US", {
     timeZone: "UTC",
     year: "numeric",
@@ -284,6 +285,29 @@ export function formatDateTime(iso: string): string {
     second: "2-digit",
     hour12: false,
   }) + " UTC";
+}
+
+/**
+ * Validate that an unknown value is a complete Agent before the UI renders
+ * it as one. This is the guard that would have caught the verify-ownership
+ * bug: the backend used to answer a successful verification with
+ * {verified, agent_id, verified_at}, which is not an Agent — rendering it
+ * crashed on agent.owners.map(...). Returns the agent when every field the
+ * UI reads is present and correctly typed, otherwise null.
+ */
+export function toAgentOrNull(data: unknown): Agent | null {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+  if (!isStr(d.id) || !isStr(d.name) || typeof d.description !== "string") return null;
+  if (!isStr(d.owner_wallet) || !isStr(d.agent_wallet) || !isStr(d.category)) return null;
+  if (!isStr(d.status) || !isStr(d.risk_level) || !isStr(d.created_at)) return null;
+  if (typeof d.reputation_score !== "number" || !Number.isFinite(d.reputation_score)) return null;
+  if (typeof d.approval_threshold !== "number" || !Number.isFinite(d.approval_threshold)) return null;
+  if (!Array.isArray(d.owners) || !d.owners.every((o) => typeof o === "string")) return null;
+  if (d.verified_at !== undefined && d.verified_at !== null && typeof d.verified_at !== "string") return null;
+  if (d.public_key !== undefined && d.public_key !== null && typeof d.public_key !== "string") return null;
+  return data as Agent;
 }
 
 /** Deterministic number formatting (grouping separators also vary by locale). */

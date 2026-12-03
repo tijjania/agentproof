@@ -32,7 +32,7 @@ GET  /api/v1/auth/me (Bearer)
 POST /api/v1/agents (Bearer) {name, description, agent_wallet, public_key?, category, approval_threshold=1, owners=[]}
 GET  /api/v1/agents?status=&search=&limit=50
 GET  /api/v1/agents/{id}  PATCH /api/v1/agents/{id} (owner only)
-POST /api/v1/agents/{id}/verify-ownership {message, signature} -> verifies agent_wallet signed challenge, sets verified_at
+POST /api/v1/agents/{id}/verify-ownership {message, signature} -> verifies agent_wallet signed challenge, sets verified_at, returns the FULL updated Agent (never a partial {verified, agent_id, verified_at} dict — the frontend renders the response as an agent)
 POST /api/v1/agents/{id}/activities (Bearer or X-API-Key) {action_type, description, severity, requires_approval, payload{}} -> computes payload_hash/record_hash chain, runs risk rules, creates approval if requires_approval or severity=critical, returns activity
 GET  /api/v1/agents/{id}/activities  GET /api/v1/activities?agent_id=&severity=&limit=
 POST /api/v1/activities/{id}/anchor (Bearer) -> fetch live ME latest block, store checkpoint, status=checkpointed, return anchor (tx_hash=null, honest)

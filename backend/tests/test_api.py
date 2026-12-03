@@ -348,6 +348,104 @@ def test_api_key_ingest(client, owner_headers, agent_id):
     assert r.status_code == 401
 
 
+def _verify_message(agent_id):
+    return (
+        f"AgentProof ownership verification\nagent: {agent_id}\n"
+        f"wallet: {AGENT_WALLET.address}\nnonce: 1700000000000"
+    )
+
+
+def _sign(acct, message):
+    return acct.sign_message(encode_defunct(text=message)).signature.hex()
+
+
+def test_verify_ownership_success_returns_full_agent(client, owner_headers, agent_id):
+    """Regression: success must return the complete AgentOut, not a partial
+    {"verified", "agent_id", "verified_at"} dict. The frontend renders the
+    response as an agent; the partial shape crashed the page on
+    agent.owners.map(...) right after a successful signature."""
+    message = _verify_message(agent_id)
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/verify-ownership",
+        json={"message": message, "signature": _sign(AGENT_WALLET, message)},
+        headers=owner_headers,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "verified" not in body
+    for field in ("id", "name", "description", "owner_wallet", "agent_wallet",
+                  "category", "status", "reputation_score", "risk_level",
+                  "approval_threshold", "owners", "created_at", "verified_at"):
+        assert field in body, f"missing agent field: {field}"
+    assert body["id"] == agent_id
+    assert isinstance(body["owners"], list) and len(body["owners"]) >= 1
+    assert isinstance(body["reputation_score"], (int, float))
+    assert body["verified_at"] is not None
+    assert body["status"] == "active"
+    r = client.get(f"/api/v1/agents/{agent_id}")
+    assert r.json()["verified_at"] == body["verified_at"]
+
+
+def test_verify_ownership_invalid_signature_rejected(client, owner_headers, agent_id):
+    message = _verify_message(agent_id)
+    other = Account.create()
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/verify-ownership",
+        json={"message": message, "signature": _sign(other, message)},
+        headers=owner_headers,
+    )
+    assert r.status_code == 401, r.text
+    assert "signature does not match" in r.json()["detail"]
+    r = client.get(f"/api/v1/risk/alerts?agent_id={agent_id}")
+    assert any(a["rule"] == "failed_signature_verify" for a in r.json())
+
+
+def test_verify_ownership_owner_signing_rejected(client, owner_headers, agent_id):
+    """The owner wallet is not the agent wallet: recovery must not match."""
+    message = _verify_message(agent_id)
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/verify-ownership",
+        json={"message": message, "signature": _sign(OWNER, message)},
+        headers=owner_headers,
+    )
+    assert r.status_code == 401, r.text
+
+
+def test_verify_ownership_non_owner_forbidden(client, owner_headers, agent_id):
+    stranger_headers = _auth_headers(Account.create())
+    message = _verify_message(agent_id)
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/verify-ownership",
+        json={"message": message, "signature": _sign(AGENT_WALLET, message)},
+        headers=stranger_headers,
+    )
+    assert r.status_code == 403, r.text
+
+
+def test_verify_ownership_unknown_agent_and_missing_auth(client, owner_headers, agent_id):
+    message = _verify_message(agent_id)
+    r = client.post(
+        "/api/v1/agents/00000000-0000-0000-0000-000000000000/verify-ownership",
+        json={"message": message, "signature": _sign(AGENT_WALLET, message)},
+        headers=owner_headers,
+    )
+    assert r.status_code == 404, r.text
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/verify-ownership",
+        json={"message": message, "signature": _sign(AGENT_WALLET, message)},
+    )
+    assert r.status_code == 401, r.text
+
+
+def test_verify_ownership_malformed_signature_rejected(client, owner_headers, agent_id):
+    r = client.post(
+        f"/api/v1/agents/{agent_id}/verify-ownership",
+        json={"message": _verify_message(agent_id), "signature": "0xdeadbeef"},
+        headers=owner_headers,
+    )
+    assert r.status_code == 401, r.text
+
+
 def test_analytics_overview(client, agent_id):
     r = client.get("/api/v1/analytics/overview")
     assert r.status_code == 200

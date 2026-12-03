@@ -23,7 +23,10 @@ export function StatusBadge({ status }: { status: string }) {
 export function ReputationGauge({ score, size = 120 }: { score: number; size?: number }) {
   const r = 52;
   const c = 2 * Math.PI * r;
-  const frac = Math.max(0, Math.min(100, score)) / 100;
+  // A non-finite score (e.g. from a malformed API payload) must render as 0,
+  // never NaN — NaN here used to accompany the post-verification crash.
+  const safeScore = Number.isFinite(score) ? score : 0;
+  const frac = Math.max(0, Math.min(100, safeScore)) / 100;
   const color = score >= 70 ? "#2dd4bf" : score >= 40 ? "#f59e0b" : "#f43f5e";
   return (
     <div className="gauge" style={{ width: size, height: size }}>
@@ -34,7 +37,7 @@ export function ReputationGauge({ score, size = 120 }: { score: number; size?: n
           strokeDasharray={c} strokeDashoffset={c * (1 - frac)}
           strokeLinecap="round" transform="rotate(-90 60 60)"
         />
-        <text x="60" y="58" textAnchor="middle" fill="#f1f5f9" fontSize="26" fontWeight="700">{score}</text>
+        <text x="60" y="58" textAnchor="middle" fill="#f1f5f9" fontSize="26" fontWeight="700">{safeScore}</text>
         <text x="60" y="76" textAnchor="middle" fill="#94a3b8" fontSize="10">/ 100</text>
       </svg>
     </div>

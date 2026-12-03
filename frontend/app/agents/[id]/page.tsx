@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, formatDateTime, getWallet, shortAddr, type Activity, type Agent, type Reputation } from "../../../lib/api";
+import { api, formatDateTime, getWallet, shortAddr, toAgentOrNull, type Activity, type Agent, type Reputation } from "../../../lib/api";
 import { demoAgentById, getDemoActivities, getDemoReputation } from "../../../lib/demo";
 import { ReputationGauge, RiskBadge, StatusBadge } from "../../../components/ui";
 import { ActivityTable } from "../../../components/ActivityTable";
@@ -56,15 +56,21 @@ export default function AgentDetailPage() {
     if (!agent) return;
     setBusy(true); setNote("");
     try {
-      // In production the agent wallet signs the challenge with its own key.
-      // Here the connected owner wallet signs the EIP-191 challenge message;
-      // the backend verifies the signature against agent_wallet.
+      // The agent wallet itself must sign the EIP-191 challenge; the backend
+      // recovers the signer and compares it to agent_wallet (and the caller
+      // must be an owner). Signing with any other wallet can never verify.
       const message = `AgentProof ownership verification\nagent: ${agent.id}\nwallet: ${agent.agent_wallet}\nnonce: ${Date.now()}`;
       const { ethers } = await import("ethers");
       let signature: string;
       if (typeof window !== "undefined" && (window as unknown as { ethereum?: unknown }).ethereum) {
         const provider = new ethers.BrowserProvider((window as unknown as { ethereum: never }).ethereum);
         const signer = await provider.getSigner();
+        const signerAddress = await signer.getAddress();
+        if (signerAddress.toLowerCase() !== agent.agent_wallet.toLowerCase()) {
+          setNote(`Connected wallet ${shortAddr(signerAddress)} is not the agent wallet ${shortAddr(agent.agent_wallet)}. Switch accounts to the agent wallet and try again — nothing was verified.`);
+          setBusy(false);
+          return;
+        }
         signature = await signer.signMessage(message);
       } else {
         setNote("No injected wallet available. Connect MetaMask to verify ownership, or use the Demo wallet flow on the overview.");
@@ -72,10 +78,32 @@ export default function AgentDetailPage() {
         return;
       }
       const updated = await api.verifyOwnership(agent.id, message, signature);
-      setAgent(updated);
+      // The backend returns the full updated agent on success. Never render
+      // a partial response as an agent: a previous backend shape
+      // ({verified, agent_id, verified_at}) crashed this page on
+      // agent.owners.map(...) right after a successful signature. If the
+      // payload is not a complete agent, reload the agent from the backend
+      // (which has the verified state) instead of rendering partial data.
+      const full = toAgentOrNull(updated);
+      if (full) {
+        setAgent(full);
+      } else {
+        const refreshed = await api.getAgent(agent.id);
+        const checked = toAgentOrNull(refreshed);
+        if (!checked) throw new Error("The backend confirmed verification, but the updated agent could not be loaded. Refresh the page.");
+        setAgent(checked);
+      }
       setNote("Ownership verified — verified_at set.");
     } catch (e) {
-      setNote(e instanceof Error ? `Verification failed: ${e.message}` : "Verification failed.");
+      const msg = e instanceof Error ? e.message : "Verification failed.";
+      // User rejected the signing request in their wallet, or the wallet
+      // disconnected mid-flow: a clear message, not a crash, and nothing
+      // was verified.
+      if (/rejected|denied|ACTION_REJECTED/i.test(msg)) {
+        setNote("Signature request was rejected in your wallet. Nothing was verified.");
+      } else {
+        setNote(`Verification failed: ${msg}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -138,7 +166,7 @@ export default function AgentDetailPage() {
             <dt>Owner wallet</dt><dd><code>{shortAddr(agent.owner_wallet)}</code></dd>
             <dt>Category</dt><dd>{agent.category}</dd>
             <dt>Approval threshold</dt><dd>{agent.approval_threshold} owner(s)</dd>
-            <dt>Owners</dt><dd>{agent.owners.map((o) => <code key={o} style={{ marginRight: 6 }}>{shortAddr(o)}</code>)}</dd>
+            <dt>Owners</dt><dd>{(agent.owners ?? []).map((o) => <code key={o} style={{ marginRight: 6 }}>{shortAddr(o)}</code>)}</dd>
             <dt>Verified at</dt><dd>{agent.verified_at ? formatDateTime(agent.verified_at) : "Not verified"}</dd>
             <dt>Registered</dt><dd>{formatDateTime(agent.created_at)}</dd>
           </dl>
