@@ -3,7 +3,7 @@
 // (Node >= 22 strips types; no test framework dependency.)
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatDateTime, toAgentOrNull, type Agent } from "./api.ts";
+import { formatDateTime, timeAgo, toAgentOrNull, type Agent } from "./api.ts";
 
 const fullAgent: Agent = {
   id: "4cfec7b3-e3b5-428d-81fd-842e60127aff",
@@ -72,5 +72,27 @@ describe("formatDateTime", () => {
     assert.equal(formatDateTime(null), "—");
     assert.equal(formatDateTime(""), "—");
     assert.equal(formatDateTime("not-a-date"), "—");
+  });
+});
+describe("UTC timestamp handling", () => {
+  it("interprets timezone-less API timestamps as UTC", () => {
+    const timestamp = "2026-12-03T16:05:52.597803";
+
+    assert.equal(
+      formatDateTime(timestamp),
+      formatDateTime(`${timestamp}Z`)
+    );
+  });
+
+  it("calculates relative time correctly for timezone-less timestamps", () => {
+    const originalNow = Date.now;
+
+    Date.now = () => Date.parse("2026-12-03T16:06:00.000Z");
+
+    try {
+      assert.equal(timeAgo("2026-12-03T16:05:52.597803"), "7s ago");
+    } finally {
+      Date.now = originalNow;
+    }
   });
 });
