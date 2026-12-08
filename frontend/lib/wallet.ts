@@ -5,7 +5,7 @@
 // user for a seed phrase.
 
 import { BrowserProvider, HDNodeWallet, Wallet, ethers } from "ethers";
-import { api, setToken, setWallet } from "./api";
+import { api, getWallet, setToken, setWallet } from "./api";
 
 declare global {
   interface Window {
@@ -32,6 +32,37 @@ async function authenticate(address: string, sign: (msg: string) => Promise<stri
   setToken(access_token);
   setWallet(address);
   return { address, demo: false };
+}
+
+/** Sign an approval message with the exact wallet authenticated in AgentProof. */
+export async function signWalletMessage(
+  message: string,
+): Promise<{ address: string; signature: string }> {
+  const expectedAddress = getWallet();
+  if (!expectedAddress) {
+    throw new Error("Connect an owner wallet before voting.");
+  }
+
+  // A demo wallet can sign only while its ephemeral private key remains in memory.
+  if (demoWallet) {
+    const demoAddress = await demoWallet.getAddress();
+    if (demoAddress.toLowerCase() === expectedAddress.toLowerCase()) {
+      return { address: demoAddress, signature: await demoWallet.signMessage(message) };
+    }
+  }
+
+  if (!hasInjectedWallet()) {
+    throw new Error("The connected demo wallet cannot sign after its session key is lost. Reconnect an owner wallet to vote.");
+  }
+
+  const provider = new BrowserProvider(window.ethereum as never);
+  const signer = await provider.getSigner();
+  const address = await signer.getAddress();
+  if (address.toLowerCase() !== expectedAddress.toLowerCase()) {
+    throw new Error("The selected wallet does not match your authenticated AgentProof wallet. Disconnect, select the owner account, and reconnect.");
+  }
+
+  return { address, signature: await signer.signMessage(message) };
 }
 
 export async function connectInjectedWallet(): Promise<ConnectedWallet> {

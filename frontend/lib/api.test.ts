@@ -3,7 +3,7 @@
 // (Node >= 22 strips types; no test framework dependency.)
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatDateTime, timeAgo, toAgentOrNull, type Agent } from "./api.ts";
+import { buildApprovalVoteMessage, formatDateTime, timeAgo, toAgentOrNull, type Agent } from "./api.ts";
 
 const fullAgent: Agent = {
   id: "4cfec7b3-e3b5-428d-81fd-842e60127aff",
@@ -95,5 +95,28 @@ describe("UTC timestamp handling", () => {
     } finally {
       Date.now = originalNow;
     }
+  });
+});
+
+describe("approval vote message", () => {
+  it("binds a decision to the approval, agent, wallet and network", () => {
+    assert.equal(
+      buildApprovalVoteMessage("approval-123", "agent-456", "approve", "0xAbC"),
+      [
+        "AgentProof approval vote",
+        "Approval ID: approval-123",
+        "Agent ID: agent-456",
+        "Decision: approve",
+        "Voter: 0xabc",
+        "Network: mechain_400-1",
+      ].join("\n"),
+    );
+  });
+
+  it("changes when the decision changes", () => {
+    assert.notEqual(
+      buildApprovalVoteMessage("approval-123", "agent-456", "approve", "0xabc"),
+      buildApprovalVoteMessage("approval-123", "agent-456", "reject", "0xabc"),
+    );
   });
 });

@@ -43,6 +43,11 @@ def create_agent(
     user: User = Depends(get_current_user),
 ):
     owners = list(dict.fromkeys([o.lower() for o in body.owners] + [user.wallet_address.lower()]))
+    if body.approval_threshold > len(set(owners)):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="approval threshold cannot exceed the number of unique owners",
+        )
     agent = Agent(
         name=body.name,
         description=body.description,
@@ -94,6 +99,15 @@ def patch_agent(
     agent = _get_agent_or_404(db, agent_id)
     _require_owner(agent, user)
     updates = body.model_dump(exclude_unset=True)
+    next_owners = updates.get("owners", agent.owners or []) or []
+    eligible_owners = {agent.owner_wallet.lower()}
+    eligible_owners.update(str(owner).lower() for owner in next_owners)
+    next_threshold = updates.get("approval_threshold", agent.approval_threshold)
+    if next_threshold > len(eligible_owners):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="approval threshold cannot exceed the number of unique owners",
+        )
     if "owners" in updates and updates["owners"] is not None:
         agent.owners = list(dict.fromkeys([o.lower() for o in updates["owners"]]))
     if "metadata" in updates and updates["metadata"] is not None:

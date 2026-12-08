@@ -70,6 +70,14 @@ def log_activity(
     rhash = record_hash_for(prev_hash, phash, created_at)
 
     requires_approval = bool(body.requires_approval or body.severity == "critical")
+    if requires_approval:
+        eligible_owners = {agent.owner_wallet.lower()}
+        eligible_owners.update(str(owner).lower() for owner in (agent.owners or []))
+        if agent.approval_threshold > len(eligible_owners):
+            raise HTTPException(
+                status_code=409,
+                detail="agent approval threshold exceeds its number of unique owners",
+            )
     status_value = "pending_approval" if requires_approval else "logged"
 
     activity = Activity(

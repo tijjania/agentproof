@@ -7,7 +7,7 @@ from ..helpers import audit, utcnow
 from ..models import Activity, Agent, Approval, User
 from ..reputation import compute_reputation
 from ..schemas import ApprovalCreate, ApprovalOut, VoteIn
-from ..security import get_current_user
+from ..security import approval_vote_message, get_current_user, verify_signature
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
 
@@ -44,13 +44,23 @@ def create_approval(
         activity = db.get(Activity, body.activity_id)
         if activity is None:
             raise HTTPException(status_code=404, detail="activity not found")
+        if activity.agent_id != agent.id:
+            raise HTTPException(status_code=422, detail="activity does not belong to this agent")
+    threshold = body.threshold if body.threshold is not None else agent.approval_threshold
+    eligible_owners = {agent.owner_wallet.lower()}
+    eligible_owners.update(str(owner).lower() for owner in (agent.owners or []))
+    if threshold > len(eligible_owners):
+        raise HTTPException(
+            status_code=422,
+            detail="approval threshold cannot exceed the number of unique owners",
+        )
     approval = Approval(
         agent_id=body.agent_id,
         activity_id=body.activity_id,
         title=body.title,
         description=body.description,
         requested_by=user.wallet_address,
-        threshold=body.threshold or agent.approval_threshold,
+        threshold=threshold,
         status="pending",
     )
     db.add(approval)
@@ -78,6 +88,14 @@ def vote(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="only an agent owner may vote on this approval",
+        )
+    message = approval_vote_message(
+        approval.id, approval.agent_id, body.decision, user.wallet_address
+    )
+    if not verify_signature(user.wallet_address, message, body.signature):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid approval vote signature",
         )
     votes = list(approval.votes or [])
     if any(v.get("voter", "").lower() == voter for v in votes):
