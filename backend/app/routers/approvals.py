@@ -110,14 +110,18 @@ def vote(
     )
     approval.votes = votes
     approves = sum(1 for v in votes if v["decision"] == "approve")
-    rejects = sum(1 for v in votes if v["decision"] == "reject")
+    eligible_owners = {agent.owner_wallet.lower()}
+    eligible_owners.update(str(owner).lower() for owner in (agent.owners or []))
+    voted_wallets = {str(v.get("voter", "")).lower() for v in votes}
+    remaining_owners = len(eligible_owners - voted_wallets)
+    max_possible_approvals = approves + remaining_owners
     if approves >= approval.threshold:
         approval.status = "approved"
         if approval.activity_id:
             activity = db.get(Activity, approval.activity_id)
             if activity is not None and activity.status == "pending_approval":
                 activity.status = "approved"
-    elif rejects >= approval.threshold:
+    elif max_possible_approvals < approval.threshold:
         approval.status = "rejected"
         if approval.activity_id:
             activity = db.get(Activity, approval.activity_id)

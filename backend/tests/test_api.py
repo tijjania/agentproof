@@ -41,6 +41,7 @@ app.dependency_overrides[get_db] = _override_db
 
 OWNER = Account.create()
 OWNER2 = Account.create()
+OWNER3 = Account.create()
 AGENT_WALLET = Account.create()
 
 
@@ -547,3 +548,157 @@ def test_multi_owner_approval_requires_two_distinct_signed_votes(
     matching_activity = [a for a in updated.json() if a["id"] == activity["id"]]
     assert len(matching_activity) == 1
     assert matching_activity[0]["status"] == "approved"
+
+def test_approval_rejects_when_threshold_becomes_unreachable(client, owner_headers):
+    """One rejection makes a 2-of-2 approval impossible, so it must resolve."""
+    secondary_headers = _auth_headers(OWNER2)
+    created = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Two-owner rejection test",
+            "description": "Tests early rejection when quorum becomes impossible",
+            "agent_wallet": Account.create().address,
+            "category": "test",
+            "approval_threshold": 2,
+            "owners": [OWNER2.address],
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["id"]
+
+    activity_response = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "two_owner_rejection_test",
+            "description": "A single rejection makes 2-of-2 approval impossible.",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {"test": "2-of-2 rejection"},
+        },
+        headers=owner_headers,
+    )
+    assert activity_response.status_code == 201, activity_response.text
+    activity = activity_response.json()
+
+    listed = client.get("/api/v1/approvals?status=pending")
+    matches = [a for a in listed.json() if a["activity_id"] == activity["id"]]
+    assert len(matches) == 1
+    approval = matches[0]
+    assert approval["threshold"] == 2
+
+    message = approval_vote_message(
+        approval["id"], agent_id, "reject", OWNER.address
+    )
+    rejected = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "reject", "signature": _sign(OWNER, message)},
+        headers=owner_headers,
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "rejected"
+    assert len(rejected.json()["votes"]) == 1
+
+    updated = client.get(f"/api/v1/agents/{agent_id}/activities")
+    matching = [a for a in updated.json() if a["id"] == activity["id"]]
+    assert len(matching) == 1
+    assert matching[0]["status"] == "rejected"
+
+    second_message = approval_vote_message(
+        approval["id"], agent_id, "approve", OWNER2.address
+    )
+    late_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "approve", "signature": _sign(OWNER2, second_message)},
+        headers=secondary_headers,
+    )
+    assert late_vote.status_code == 409, late_vote.text
+
+
+def test_two_of_three_keeps_pending_while_quorum_is_possible(client, owner_headers):
+    """A 2-of-3 approval remains possible after one rejection and one approval."""
+    secondary_headers = _auth_headers(OWNER2)
+    third_headers = _auth_headers(OWNER3)
+    created = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Three-owner quorum test",
+            "description": "Tests quorum math with three distinct owners",
+            "agent_wallet": Account.create().address,
+            "category": "test",
+            "approval_threshold": 2,
+            "owners": [OWNER2.address, OWNER3.address],
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["id"]
+    assert len({w.lower() for w in created.json()["owners"]}) == 3
+
+    activity_response = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "three_owner_quorum_test",
+            "description": "Tests that one rejection does not prematurely reject 2-of-3.",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {"test": "2-of-3 quorum"},
+        },
+        headers=owner_headers,
+    )
+    assert activity_response.status_code == 201, activity_response.text
+    activity = activity_response.json()
+
+    listed = client.get("/api/v1/approvals?status=pending")
+    matches = [a for a in listed.json() if a["activity_id"] == activity["id"]]
+    assert len(matches) == 1
+    approval = matches[0]
+    assert approval["threshold"] == 2
+
+    first_message = approval_vote_message(
+        approval["id"], agent_id, "reject", OWNER.address
+    )
+    first_signature = _sign(OWNER, first_message)
+    first_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "reject", "signature": first_signature},
+        headers=owner_headers,
+    )
+    assert first_vote.status_code == 200, first_vote.text
+    assert first_vote.json()["status"] == "pending"
+    assert len(first_vote.json()["votes"]) == 1
+
+    duplicate_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "reject", "signature": first_signature},
+        headers=owner_headers,
+    )
+    assert duplicate_vote.status_code == 409, duplicate_vote.text
+
+    second_message = approval_vote_message(
+        approval["id"], agent_id, "approve", OWNER2.address
+    )
+    second_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "approve", "signature": _sign(OWNER2, second_message)},
+        headers=secondary_headers,
+    )
+    assert second_vote.status_code == 200, second_vote.text
+    assert second_vote.json()["status"] == "pending"
+
+    third_message = approval_vote_message(
+        approval["id"], agent_id, "approve", OWNER3.address
+    )
+    third_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "approve", "signature": _sign(OWNER3, third_message)},
+        headers=third_headers,
+    )
+    assert third_vote.status_code == 200, third_vote.text
+    assert third_vote.json()["status"] == "approved"
+    assert len(third_vote.json()["votes"]) == 3
+
+    updated = client.get(f"/api/v1/agents/{agent_id}/activities")
+    matching = [a for a in updated.json() if a["id"] == activity["id"]]
+    assert len(matching) == 1
+    assert matching[0]["status"] == "approved"
