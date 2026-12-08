@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import type { Approval } from "../lib/api";
-import { api, shortAddr } from "../lib/api";
+import { api, buildApprovalVoteMessage, getWallet, shortAddr } from "../lib/api";
+import { signWalletMessage } from "../lib/wallet";
 import { RelativeTime } from "./RelativeTime";
 
 export function ApprovalCard({ approval, onVoted }: { approval: Approval; onVoted?: () => void }) {
@@ -15,10 +16,14 @@ export function ApprovalCard({ approval, onVoted }: { approval: Approval; onVote
     setBusy(true);
     setNote("");
     try {
-      // Votes are signed by the connected wallet in production; the backend
-      // records the voter's wallet from the Bearer token. A signature field
-      // is accepted for on-chain auditability.
-      await api.voteApproval(approval.id, decision);
+      const voter = getWallet();
+      if (!voter) throw new Error("Connect an owner wallet before voting.");
+      const message = buildApprovalVoteMessage(approval.id, approval.agent_id, decision, voter);
+      const signed = await signWalletMessage(message);
+      if (signed.address.toLowerCase() !== voter.toLowerCase()) {
+        throw new Error("The signing wallet does not match the authenticated owner wallet.");
+      }
+      await api.voteApproval(approval.id, decision, signed.signature);
       setNote(`Vote recorded: ${decision}.`);
       onVoted?.();
     } catch (e) {
@@ -51,7 +56,7 @@ export function ApprovalCard({ approval, onVoted }: { approval: Approval; onVote
       </div>
       {approval.status === "pending" ? (
         <div className="row gap">
-          <button className="btn btn-primary" disabled={busy} onClick={() => vote("approve")}>Approve (wallet signature)</button>
+          <button className="btn btn-primary" disabled={busy} onClick={() => vote("approve")}>Approve (sign with wallet)</button>
           <button className="btn btn-danger" disabled={busy} onClick={() => vote("reject")}>Reject</button>
         </div>
       ) : null}

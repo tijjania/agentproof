@@ -59,6 +59,20 @@ def verify_signature(wallet: str, message: str, signature: str) -> bool:
         return False
 
 
+def approval_vote_message(
+    approval_id: str, agent_id: str, decision: str, voter_wallet: str
+) -> str:
+    """Canonical EIP-191 message for one AgentProof approval vote."""
+    return (
+        "AgentProof approval vote\n"
+        f"Approval ID: {approval_id}\n"
+        f"Agent ID: {agent_id}\n"
+        f"Decision: {decision}\n"
+        f"Voter: {voter_wallet.lower()}\n"
+        f"Network: {config.ME_CHAIN_ID}"
+    )
+
+
 def create_access_token(wallet: str) -> str:
     now = datetime.now(timezone.utc)
     payload = {

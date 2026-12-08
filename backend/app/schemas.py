@@ -196,7 +196,7 @@ class ApprovalOut(BaseModel):
 
 class VoteIn(BaseModel):
     decision: str
-    signature: Optional[str] = None
+    signature: str = Field(min_length=1)
 
     @field_validator("decision")
     @classmethod

@@ -136,6 +136,22 @@ export interface PublicVerification {
 export const EXPLORER_URL = "https://www.explorer-testnet.me";
 export const CHAIN_ID = "mechain_400-1";
 
+export function buildApprovalVoteMessage(
+  approvalId: string,
+  agentId: string,
+  decision: "approve" | "reject",
+  voterWallet: string,
+): string {
+  return [
+    "AgentProof approval vote",
+    `Approval ID: ${approvalId}`,
+    `Agent ID: ${agentId}`,
+    `Decision: ${decision}`,
+    `Voter: ${voterWallet.toLowerCase()}`,
+    `Network: ${CHAIN_ID}`,
+  ].join("\n");
+}
+
 function token(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("agentproof_token");
@@ -233,7 +249,7 @@ export const api = {
   listApprovals: (status?: string) => req<Approval[]>(`/approvals${status ? `?status=${status}` : ""}`),
   createApproval: (body: { agent_id: string; activity_id?: string; title: string; description: string; threshold?: number }) =>
     req<Approval>("/approvals", { method: "POST", body: JSON.stringify(body) }),
-  voteApproval: (id: string, decision: "approve" | "reject", signature?: string) =>
+  voteApproval: (id: string, decision: "approve" | "reject", signature: string) =>
     req<Approval>(`/approvals/${id}/vote`, { method: "POST", body: JSON.stringify({ decision, signature }) }),
   listRiskAlerts: (agentId?: string) => req<RiskAlert[]>(`/risk/alerts${agentId ? `?agent_id=${agentId}` : ""}`),
   acknowledgeAlert: (id: string) => req<RiskAlert>(`/risk/alerts/${id}/acknowledge`, { method: "POST" }),

@@ -14,16 +14,18 @@ from eth_account.messages import encode_defunct
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import metaearth  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.security import approval_vote_message  # noqa: E402
 
 TEST_DB = Path(__file__).resolve().parent / "test_agentproof.db"
 TEST_URL = f"sqlite:///{TEST_DB}"
-engine = create_engine(TEST_URL, connect_args={"check_same_thread": False})
+engine = create_engine(TEST_URL, connect_args={"check_same_thread": False}, poolclass=NullPool)
 TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -58,12 +60,14 @@ def _auth_headers(acct):
 
 @pytest.fixture(scope="module")
 def client():
+    engine.dispose()
     if TEST_DB.exists():
         TEST_DB.unlink()
     Base.metadata.create_all(bind=engine)
     with TestClient(app) as c:
         yield c
     Base.metadata.drop_all(bind=engine)
+    engine.dispose()
     if TEST_DB.exists():
         TEST_DB.unlink()
 
@@ -272,9 +276,11 @@ def test_approval_vote_reaching_threshold_approves_activity(
     approvals = [a for a in r.json() if a["activity_id"] == act["id"]]
     assert len(approvals) == 1
     ap = approvals[0]
+    message = approval_vote_message(ap["id"], agent_id, "approve", OWNER.address)
+    signature = _sign(OWNER, message)
     r = client.post(
         f"/api/v1/approvals/{ap['id']}/vote",
-        json={"decision": "approve"},
+        json={"decision": "approve", "signature": signature},
         headers=owner_headers,
     )
     assert r.status_code == 200, r.text
@@ -454,3 +460,90 @@ def test_analytics_overview(client, agent_id):
     assert body["total_activities"] >= 1
     assert len(body["activities_by_day"]) == 7
     assert "risk_breakdown" in body
+
+
+def test_multi_owner_approval_requires_two_distinct_signed_votes(
+    client, owner_headers, agent_id
+):
+    """A 2-of-2 approval stays pending after one owner and resolves after both."""
+    secondary_headers = _auth_headers(OWNER2)
+    agent_wallet = Account.create()
+    created = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Two-owner approval test agent",
+            "description": "Isolated integration test for 2-of-2 governance",
+            "agent_wallet": agent_wallet.address,
+            "category": "test",
+            "approval_threshold": 2,
+            "owners": [OWNER2.address],
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    two_owner_agent_id = created.json()["id"]
+    assert created.json()["approval_threshold"] == 2
+    assert len({w.lower() for w in created.json()["owners"]}) == 2
+
+    activity_response = client.post(
+        f"/api/v1/agents/{two_owner_agent_id}/activities",
+        json={
+            "action_type": "two_owner_governance_test",
+            "description": "Controlled 2-of-2 approval test",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {"test": "2-of-2"},
+        },
+        headers=owner_headers,
+    )
+    assert activity_response.status_code == 201, activity_response.text
+    activity = activity_response.json()
+    assert activity["status"] == "pending_approval"
+
+    listed = client.get("/api/v1/approvals?status=pending")
+    assert listed.status_code == 200, listed.text
+    matches = [a for a in listed.json() if a["activity_id"] == activity["id"]]
+    assert len(matches) == 1
+    approval = matches[0]
+    assert approval["threshold"] == 2
+
+    # A forged signature for the first owner must be rejected without a vote.
+    owner_message = approval_vote_message(
+        approval["id"], two_owner_agent_id, "approve", OWNER.address
+    )
+    impostor_signature = _sign(Account.create(), owner_message)
+    forged = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "approve", "signature": impostor_signature},
+        headers=owner_headers,
+    )
+    assert forged.status_code == 401, forged.text
+
+    first_signature = _sign(OWNER, owner_message)
+    first_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "approve", "signature": first_signature},
+        headers=owner_headers,
+    )
+    assert first_vote.status_code == 200, first_vote.text
+    assert first_vote.json()["status"] == "pending"
+    assert len(first_vote.json()["votes"]) == 1
+
+    second_message = approval_vote_message(
+        approval["id"], two_owner_agent_id, "approve", OWNER2.address
+    )
+    second_signature = _sign(OWNER2, second_message)
+    second_vote = client.post(
+        f"/api/v1/approvals/{approval['id']}/vote",
+        json={"decision": "approve", "signature": second_signature},
+        headers=secondary_headers,
+    )
+    assert second_vote.status_code == 200, second_vote.text
+    assert second_vote.json()["status"] == "approved"
+    assert len(second_vote.json()["votes"]) == 2
+
+    updated = client.get(f"/api/v1/agents/{two_owner_agent_id}/activities")
+    assert updated.status_code == 200, updated.text
+    matching_activity = [a for a in updated.json() if a["id"] == activity["id"]]
+    assert len(matching_activity) == 1
+    assert matching_activity[0]["status"] == "approved"
