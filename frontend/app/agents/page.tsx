@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, getWallet, type Agent } from "../../lib/api";
 import { getDemoAgents } from "../../lib/demo";
 import { AgentCard } from "../../components/ui";
@@ -18,7 +18,7 @@ export default function AgentsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ name: "", description: "", agent_wallet: "", category: "trading", approval_threshold: 1, owners: "" });
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const list = await api.listAgents({ limit: 50 });
       setAgents(list);
@@ -29,9 +29,11 @@ export default function AgentsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  // load() performs asynchronous requests before updating component state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

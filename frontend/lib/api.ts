@@ -156,6 +156,7 @@ export function setWallet(w: string | null) {
   if (typeof window === "undefined") return;
   if (w) localStorage.setItem("agentproof_wallet", w);
   else localStorage.removeItem("agentproof_wallet");
+  window.dispatchEvent(new Event("agentproof:wallet-change"));
 }
 
 export class ApiError extends Error {
@@ -252,6 +253,7 @@ async function reqRoot<T>(path: string): Promise<T> {
   if (!res.ok) throw new ApiError(res.status, res.statusText);
   return res.json() as Promise<T>;
 }
+
 export function shortAddr(addr: string): string {
   if (!addr) return "—";
   return addr.length > 13 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
@@ -263,18 +265,32 @@ export function shortHash(hash: string): string {
 }
 
 /**
+ * Parse API timestamps consistently.
+ *
+ * The backend currently returns some UTC datetimes without a timezone suffix,
+ * for example "2026-12-03T16:05:52.597803". JavaScript interprets that format
+ * as local time, which makes relative-time values incorrect in browsers outside
+ * UTC. Treat timezone-naive API timestamps as UTC, while respecting timestamps
+ * that already include Z or an explicit UTC offset.
+ */
+function parseUtcTimestamp(iso: string): Date {
+  const hasExplicitTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso);
+  return new Date(hasExplicitTimezone ? iso : `${iso}Z`);
+}
+
+/**
  * Deterministic date/time formatting for rendering.
  *
- * Plain `toLocaleString()` uses the runtime's default locale and timezone,
- * so the Vercel server (UTC) and a visitor's browser (their local timezone)
- * produce different text for the same timestamp — a hydration mismatch.
  * Pinning an explicit locale AND timezone makes the output identical
- * everywhere. All rendered timestamps are UTC.
+ * everywhere and avoids server/client hydration mismatches. All rendered
+ * timestamps are displayed in UTC.
  */
 export function formatDateTime(iso: string | null | undefined): string {
   if (iso === null || iso === undefined || iso === "") return "—";
-  const d = new Date(iso);
+
+  const d = parseUtcTimestamp(iso);
   if (Number.isNaN(d.getTime())) return "—";
+
   return d.toLocaleString("en-US", {
     timeZone: "UTC",
     year: "numeric",
@@ -322,7 +338,7 @@ export function formatNumber(n: number): string {
  * to timeAgo() in an effect. Never call timeAgo() directly during render.
  */
 export function timeAgo(iso: string): string {
-  const d = new Date(iso).getTime();
+  const d = parseUtcTimestamp(iso).getTime();
   if (Number.isNaN(d)) return iso;
   const s = Math.floor((Date.now() - d) / 1000);
   if (s < 60) return `${s}s ago`;

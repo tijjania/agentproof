@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type Approval } from "../../lib/api";
 import { getDemoApprovals } from "../../lib/demo";
 import { ApprovalCard } from "../../components/ApprovalCard";
@@ -10,7 +10,7 @@ export default function ApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("pending");
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const list = await api.listApprovals(filter === "all" ? undefined : filter);
       setApprovals(list);
@@ -22,9 +22,11 @@ export default function ApprovalsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [filter]);
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter]);
+  // load() performs asynchronous requests before updating component state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
 
   return (
     <div>
