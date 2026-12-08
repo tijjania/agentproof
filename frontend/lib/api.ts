@@ -156,6 +156,7 @@ export function setWallet(w: string | null) {
   if (typeof window === "undefined") return;
   if (w) localStorage.setItem("agentproof_wallet", w);
   else localStorage.removeItem("agentproof_wallet");
+  window.dispatchEvent(new Event("agentproof:wallet-change"));
 }
 
 export class ApiError extends Error {

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, formatDateTime, getWallet, shortAddr, toAgentOrNull, type Activity, type Agent, type Reputation } from "../../../lib/api";
+import { api, formatDateTime, shortAddr, toAgentOrNull, type Activity, type Agent, type Reputation } from "../../../lib/api";
+import { useConnectedWallet } from "../../../lib/client-state";
 import { demoAgentById, getDemoActivities, getDemoReputation } from "../../../lib/demo";
 import { ReputationGauge, RiskBadge, StatusBadge } from "../../../components/ui";
 import { ActivityTable } from "../../../components/ActivityTable";
@@ -18,14 +19,8 @@ export default function AgentDetailPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [anchorBusy, setAnchorBusy] = useState<string | null>(null);
-  // Connected wallet, read from localStorage in an effect — never during
-  // render. The server has no localStorage (renders "none"); a client with
-  // a stored wallet would render its address, a hydration mismatch.
-  const [connectedWallet, setConnectedWallet] = useState<string | null>(null);
-
-  useEffect(() => {
-    setConnectedWallet(getWallet());
-  }, []);
+  // Read wallet state through a hydration-safe external-store subscription.
+  const connectedWallet = useConnectedWallet();
 
   useEffect(() => {
     let cancelled = false;

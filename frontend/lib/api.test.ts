@@ -40,7 +40,8 @@ describe("toAgentOrNull (verify-ownership crash guard)", () => {
   });
 
   it("rejects agents missing owners or with a non-array owners", () => {
-    const { owners, ...noOwners } = fullAgent;
+    const noOwners: Partial<Agent> = { ...fullAgent };
+    delete noOwners.owners;
     assert.equal(toAgentOrNull(noOwners), null);
     assert.equal(toAgentOrNull({ ...fullAgent, owners: undefined }), null);
     assert.equal(toAgentOrNull({ ...fullAgent, owners: "0xabc" }), null);

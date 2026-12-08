@@ -19,7 +19,7 @@ export default function VerifyPage() {
       try {
         const v = await api.verifyPublic(id);
         setData(v);
-      } catch (e) {
+      } catch {
         const demo = demoAgentById(id);
         if (demo) {
           setOffline(true);

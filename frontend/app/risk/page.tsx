@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type Agent, type RiskAlert } from "../../lib/api";
 import { RelativeTime } from "../../components/RelativeTime";
 import { getDemoAlerts, getDemoAgents } from "../../lib/demo";
@@ -12,7 +12,7 @@ export default function RiskPage() {
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState("");
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const [list, ags] = await Promise.all([api.listRiskAlerts(), api.listAgents({ limit: 50 })]);
       setAlerts(list);
@@ -25,9 +25,11 @@ export default function RiskPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  // load() performs asynchronous requests before updating component state.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
 
   async function acknowledge(id: string) {
     try {

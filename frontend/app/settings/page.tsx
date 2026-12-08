@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api, formatDateTime, getWallet, API_URL, type ApiKey } from "../../lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { api, formatDateTime, API_URL, type ApiKey } from "../../lib/api";
+import { useConnectedWallet } from "../../lib/client-state";
 
 const SCOPES = ["activities:write", "agents:read", "activities:read", "approvals:read"];
 
@@ -12,10 +13,10 @@ export default function SettingsPage() {
   const [scopes, setScopes] = useState<string[]>(["activities:write"]);
   const [newKey, setNewKey] = useState("");
   const [note, setNote] = useState("");
-  const [wallet, setWallet] = useState<string | null>(null);
+  const wallet = useConnectedWallet();
   const [threshold, setThreshold] = useState(1);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const list = await api.listApiKeys();
       setKeys(list);
@@ -26,12 +27,13 @@ export default function SettingsPage() {
     } finally {
       setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    setWallet(getWallet());
-    load();
   }, []);
+
+  // load() performs asynchronous requests before updating component state.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
 
   async function createKey(e: React.FormEvent) {
     e.preventDefault();
