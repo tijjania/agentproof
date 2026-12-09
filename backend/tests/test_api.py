@@ -702,3 +702,75 @@ def test_two_of_three_keeps_pending_while_quorum_is_possible(client, owner_heade
     matching = [a for a in updated.json() if a["id"] == activity["id"]]
     assert len(matching) == 1
     assert matching[0]["status"] == "approved"
+
+
+def test_stranger_cannot_create_activity(client, agent_id):
+    stranger_headers = _auth_headers(Account.create())
+    response = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "unauthorized_action",
+            "description": "must be rejected",
+            "severity": "info",
+            "payload": {},
+        },
+        headers=stranger_headers,
+    )
+    assert response.status_code == 403
+
+
+def test_stranger_cannot_anchor_activity(
+    client, owner_headers, agent_id, monkeypatch
+):
+    monkeypatch.setattr(
+        metaearth,
+        "fetch_latest_block_checkpoint",
+        lambda: {
+            "height": 5640000,
+            "hash": "TESTBLOCK",
+            "time": "2026-12-09T00:00:00Z",
+            "chain_id": "mechain_400-1",
+        },
+    )
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "owner_action",
+            "description": "owner-created activity",
+            "severity": "info",
+            "payload": {},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201
+
+    stranger_headers = _auth_headers(Account.create())
+    response = client.post(
+        f"/api/v1/activities/{created.json()['id']}/anchor",
+        headers=stranger_headers,
+    )
+    assert response.status_code == 403
+
+
+def test_pending_approval_activity_cannot_be_anchored(
+    client, owner_headers, agent_id
+):
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "sensitive_action",
+            "description": "requires approval",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201
+    assert created.json()["status"] == "pending_approval"
+
+    response = client.post(
+        f"/api/v1/activities/{created.json()['id']}/anchor",
+        headers=owner_headers,
+    )
+    assert response.status_code == 409
