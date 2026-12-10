@@ -54,6 +54,18 @@ def _get_agent_or_404(db: Session, agent_id: str) -> Agent:
     return agent
 
 
+
+
+def _require_agent_owner(agent: Agent, wallet: str) -> None:
+    """Allow only the primary owner or a configured additional owner."""
+    eligible = {agent.owner_wallet.lower()}
+    eligible.update(str(owner).lower() for owner in (agent.owners or []))
+    if wallet.lower() not in eligible:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="only an agent owner may perform this action",
+        )
+
 def log_activity(
     db: Session, agent: Agent, body: ActivityCreate, actor_wallet: str
 ) -> Activity:
@@ -135,6 +147,7 @@ def create_activity(
 ):
     agent = _get_agent_or_404(db, agent_id)
     actor_wallet, _kind = actor
+    _require_agent_owner(agent, actor_wallet)
     return log_activity(db, agent, body, actor_wallet)
 
 
@@ -159,44 +172,96 @@ def anchor_activity(
     db: Session = Depends(get_db),
     actor: tuple[str, str] = Depends(get_activity_actor),
 ):
-    """Anchor an activity to Meta Earth: checkpoint against the LIVE latest
-    block. tx_hash stays null — no broadcast is performed, so no tx hash is
-    invented. Status is 'checkpointed' with the real live block height/hash,
-    or 'pending' if Meta Earth is unreachable."""
+    """Create an honest Meta Earth Hub checkpoint.
+
+    This endpoint does not broadcast an EVM transaction. Real EVM anchoring
+    will be implemented separately and must store a genuine transaction hash.
+    """
     activity = db.get(Activity, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="activity not found")
+
     actor_wallet, _kind = actor
+    agent = _get_agent_or_404(db, activity.agent_id)
+    _require_agent_owner(agent, actor_wallet)
+
+    existing = (
+        db.query(Anchor)
+        .filter(Anchor.activity_id == activity.id)
+        .order_by(Anchor.created_at.desc())
+        .first()
+    )
+
+    # Return a completed anchor rather than creating another one.
+    if existing is not None and existing.status in ("checkpointed", "broadcast"):
+        return existing
+
+    # Only ordinary logged activities or approved activities are eligible.
+    if activity.status not in ("logged", "approved"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"activity cannot be anchored while status is '{activity.status}'",
+        )
+
+    if activity.requires_approval and activity.status != "approved":
+        raise HTTPException(
+            status_code=409,
+            detail="activity requires approval before anchoring",
+        )
+
     try:
         checkpoint = metaearth.fetch_latest_block_checkpoint()
     except metaearth.MetaEarthUnavailable:
-        anchor = Anchor(
+        if existing is None:
+            existing = Anchor(
+                activity_id=activity.id,
+                record_hash=activity.record_hash,
+                status="pending",
+            )
+            db.add(existing)
+        else:
+            existing.status = "pending"
+
+        db.commit()
+        db.refresh(existing)
+        audit(
+            db,
+            actor_wallet,
+            "activity.anchor_failed",
+            f"activity:{activity.id}",
+            {"reason": "metaearth unreachable", "anchor_id": existing.id},
+        )
+        return existing
+
+    if existing is None:
+        existing = Anchor(
             activity_id=activity.id,
             record_hash=activity.record_hash,
-            status="pending",
         )
-        db.add(anchor)
-        db.commit()
-        db.refresh(anchor)
-        audit(db, actor_wallet, "activity.anchor_failed", f"activity:{activity.id}",
-              {"reason": "metaearth unreachable", "anchor_id": anchor.id})
-        return anchor
-    anchor = Anchor(
-        activity_id=activity.id,
-        record_hash=activity.record_hash,
-        me_block_height=checkpoint["height"],
-        me_block_hash=checkpoint["hash"],
-        tx_hash=None,  # honest: no transaction was broadcast
-        status="checkpointed",
-    )
-    db.add(anchor)
+        db.add(existing)
+
+    existing.record_hash = activity.record_hash
+    existing.me_block_height = checkpoint["height"]
+    existing.me_block_hash = checkpoint["hash"]
+    existing.tx_hash = None
+    existing.status = "checkpointed"
+
     activity.status = "anchored"
     db.commit()
-    db.refresh(anchor)
-    audit(db, actor_wallet, "activity.anchor", f"activity:{activity.id}",
-          {"anchor_id": anchor.id, "me_block_height": checkpoint["height"],
-           "me_block_hash": checkpoint["hash"]})
-    return anchor
+    db.refresh(existing)
+
+    audit(
+        db,
+        actor_wallet,
+        "activity.anchor",
+        f"activity:{activity.id}",
+        {
+            "anchor_id": existing.id,
+            "me_block_height": checkpoint["height"],
+            "me_block_hash": checkpoint["hash"],
+        },
+    )
+    return existing
 
 
 @router.get("/activities/{activity_id}/verify")

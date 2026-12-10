@@ -2,10 +2,6 @@ const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
 
-// Deploys AgentRegistry, ActivityAnchor and Reputation to the configured
-// network. Writes deployments/<network>.json ONLY with real addresses
-// returned by the deploy. If no RPC/key is available it exits with a clear
-// NOT_DEPLOYED message and writes nothing (never fake addresses).
 async function main() {
   const network = hre.network.name;
   const rpcUrl = hre.network.config.url;
@@ -13,42 +9,74 @@ async function main() {
 
   if (network !== "hardhat" && network !== "localhost") {
     if (!rpcUrl || !accounts.length) {
-      console.error(
-        "NOT_DEPLOYED: no RPC URL or deployer key configured for network '" +
-          network +
-          "'. Set ME_RPC_URL and PRIVATE_KEY in .env (see .env.example) " +
-          "and use a funded Meta Earth testnet wallet."
+      throw new Error(
+        "NOT_DEPLOYED: configure ME_EVM_RPC_URL and PRIVATE_KEY in .env."
       );
-      process.exit(1);
     }
   }
 
+  const providerNetwork = await hre.ethers.provider.getNetwork();
+  const chainId = providerNetwork.chainId;
+
+  if (network === "mechain" && chainId !== 400n) {
+    throw new Error(
+      `NOT_DEPLOYED: expected Meta Earth EVM chain ID 400, received ${chainId}.`
+    );
+  }
+
   const [deployer] = await hre.ethers.getSigners();
+
+  if (!deployer) {
+    throw new Error("NOT_DEPLOYED: no deployer account available.");
+  }
+
+  let serviceWallet = deployer.address;
+
+  if (network === "mechain") {
+    const configuredWallet = process.env.SERVICE_WALLET_ADDRESS;
+
+    if (!configuredWallet) {
+      throw new Error(
+        "NOT_DEPLOYED: SERVICE_WALLET_ADDRESS is required for mechain."
+      );
+    }
+
+    serviceWallet = hre.ethers.getAddress(configuredWallet);
+
+    if (serviceWallet === hre.ethers.ZeroAddress) {
+      throw new Error("NOT_DEPLOYED: service wallet cannot be zero address.");
+    }
+
+    if (serviceWallet.toLowerCase() === deployer.address.toLowerCase()) {
+      throw new Error(
+        "NOT_DEPLOYED: service wallet must be different from the deployer."
+      );
+    }
+  }
   console.log("Deploying with account:", deployer.address);
-  console.log("Network:", network, "| RPC:", rpcUrl || "(local hardhat)");
+  console.log("Backend service wallet:", serviceWallet);
+  console.log("Network:", network, "| Chain ID:", chainId.toString());
 
   const Registry = await hre.ethers.getContractFactory("AgentRegistry");
   const registry = await Registry.deploy();
   await registry.waitForDeployment();
   const registryAddr = await registry.getAddress();
-  console.log("AgentRegistry deployed:", registryAddr);
 
   const Anchor = await hre.ethers.getContractFactory("ActivityAnchor");
-  const anchor = await Anchor.deploy(deployer.address);
+  const anchor = await Anchor.deploy(serviceWallet);
   await anchor.waitForDeployment();
   const anchorAddr = await anchor.getAddress();
-  console.log("ActivityAnchor deployed:", anchorAddr);
 
   const Reputation = await hre.ethers.getContractFactory("Reputation");
-  const reputation = await Reputation.deploy(deployer.address);
+  const reputation = await Reputation.deploy(serviceWallet);
   await reputation.waitForDeployment();
   const reputationAddr = await reputation.getAddress();
-  console.log("Reputation deployed:", reputationAddr);
 
   const out = {
     network,
-    chainId: (await hre.ethers.provider.getNetwork()).chainId.toString(),
+    chainId: chainId.toString(),
     deployer: deployer.address,
+    serviceWallet,
     deployedAt: new Date().toISOString(),
     contracts: {
       AgentRegistry: registryAddr,
@@ -60,8 +88,13 @@ async function main() {
 
   const dir = path.join(__dirname, "..", "deployments");
   fs.mkdirSync(dir, { recursive: true });
+
   const file = path.join(dir, network + ".json");
   fs.writeFileSync(file, JSON.stringify(out, null, 2));
+
+  console.log("AgentRegistry:", registryAddr);
+  console.log("ActivityAnchor:", anchorAddr);
+  console.log("Reputation:", reputationAddr);
   console.log("Wrote", file);
 }
 
