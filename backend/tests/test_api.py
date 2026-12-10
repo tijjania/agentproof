@@ -255,6 +255,15 @@ def test_anchor_checkpoint_honest(client, owner_headers, agent_id, monkeypatch):
     assert body["me_block_hash"] == "DEADBEEF=="
     assert body["tx_hash"] is None  # honest: no broadcast happened
 
+    # Repeating the request must return the existing checkpoint.
+    repeated = client.post(
+        f"/api/v1/activities/{act_id}/anchor",
+        headers=owner_headers,
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["id"] == body["id"]
+    assert repeated.json()["status"] == "checkpointed"
+
 
 def test_approval_vote_reaching_threshold_approves_activity(
     client, owner_headers, agent_id

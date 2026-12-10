@@ -46,12 +46,13 @@ async function main() {
     if (serviceWallet === hre.ethers.ZeroAddress) {
       throw new Error("NOT_DEPLOYED: service wallet cannot be zero address.");
     }
+
+    if (serviceWallet.toLowerCase() === deployer.address.toLowerCase()) {
+      throw new Error(
+        "NOT_DEPLOYED: service wallet must be different from the deployer."
+      );
+    }
   }
-  if (serviceWallet.toLowerCase() === deployer.address.toLowerCase()) {
-  throw new Error(
-    "NOT_DEPLOYED: service wallet must be different from the deployer."
-  );
-}
   console.log("Deploying with account:", deployer.address);
   console.log("Backend service wallet:", serviceWallet);
   console.log("Network:", network, "| Chain ID:", chainId.toString());
