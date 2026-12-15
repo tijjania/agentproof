@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .. import metaearth, evm_anchor, config
 from ..database import get_db
-from ..nonce_lock import agent_anchor_lock
+from ..nonce_lock import agent_anchor_lock, agent_write_lock
 from ..helpers import (
     GENESIS_PREV_HASH,
     audit,
@@ -71,7 +71,23 @@ def _require_agent_owner(agent: Agent, wallet: str) -> None:
 def log_activity(
     db: Session, agent: Agent, body: ActivityCreate, actor_wallet: str
 ) -> Activity:
-    """Shared core: hash chain + risk rules + approval creation + reputation."""
+    """Shared core: hash chain + risk rules + approval creation + reputation.
+
+    Serialized per agent: reading the chain head and appending must be
+    atomic, or concurrent creates fork the hash chain (two activities
+    with the same prev_hash). Timestamps are forced strictly monotonic
+    per agent so created_at ordering always matches chain order, even
+    on coarse-grained clocks.
+    """
+    with agent_write_lock(agent.id):
+        return _log_activity_locked(db, agent, body, actor_wallet)
+
+
+def _log_activity_locked(
+    db: Session, agent: Agent, body: ActivityCreate, actor_wallet: str
+) -> Activity:
+    from datetime import timedelta, timezone
+
     last = (
         db.query(Activity)
         .filter(Activity.agent_id == agent.id)
@@ -80,6 +96,14 @@ def log_activity(
     )
     prev_hash = last.record_hash if last else GENESIS_PREV_HASH
     created_at = utcnow()
+    if last is not None:
+        last_created = last.created_at
+        if last_created.tzinfo is None:
+            # SQLite round-trips datetimes without tzinfo; stored values
+            # are UTC.
+            last_created = last_created.replace(tzinfo=timezone.utc)
+        if created_at <= last_created:
+            created_at = last_created + timedelta(microseconds=1)
     phash = payload_hash_for(body.payload)
     rhash = record_hash_for(prev_hash, phash, created_at)
 
@@ -405,29 +429,48 @@ def _anchor_activity_evm_impl(
             )
             return existing
 
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "An EVM anchor record already exists without a transaction hash. "
-                "It requires investigation before another broadcast."
-            ),
-        )
+        if existing.signed_raw_transaction:
+            # A signed transaction exists without its hash. The prepared
+            # callback writes both in one commit before broadcast, so this
+            # state means the record was tampered with or partially
+            # restored. Never broadcast over it.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "An EVM anchor record has a signed transaction without "
+                    "a transaction hash. It requires investigation before "
+                    "another broadcast."
+                ),
+            )
+
+        # No transaction hash and no signed transaction: the signed
+        # transaction is persisted strictly before broadcast, so this
+        # intent provably never reached the network (pre-broadcast
+        # failure, out-of-order head mismatch, or process death). Reuse
+        # the record for a fresh attempt instead of bricking the activity.
+        pending = existing
+    else:
+        pending = None
 
     # Persist an intent record before attempting the external transaction.
     from eth_utils import keccak, to_checksum_address
 
-    pending = EvmAnchor(
-        activity_id=activity.id,
-        agent_id=agent.id,
-        agent_id_bytes32="0x" + keccak(text=agent.id).hex(),
-        record_hash=activity.record_hash.removeprefix("0x").lower(),
-        prev_hash=activity.prev_hash.removeprefix("0x").lower(),
-        chain_id=config.ME_EVM_CHAIN_ID,
-        contract_address=to_checksum_address(contract),
-        status="pending",
-        verified=False,
-    )
-    db.add(pending)
+    if pending is None:
+        pending = EvmAnchor(activity_id=activity.id, agent_id=agent.id)
+        db.add(pending)
+
+    pending.agent_id_bytes32 = "0x" + keccak(text=agent.id).hex()
+    pending.record_hash = activity.record_hash.removeprefix("0x").lower()
+    pending.prev_hash = activity.prev_hash.removeprefix("0x").lower()
+    pending.chain_id = config.ME_EVM_CHAIN_ID
+    pending.contract_address = to_checksum_address(contract)
+    pending.tx_hash = None
+    pending.nonce = None
+    pending.signed_raw_transaction = None
+    pending.block_number = None
+    pending.block_hash = None
+    pending.status = "pending"
+    pending.verified = False
 
     try:
         db.commit()
@@ -469,8 +512,16 @@ def _anchor_activity_evm_impl(
             pending.status = "failed"
         db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        # Log only the exception type: exception text from the DB layer
+        # can embed statement parameters, including the signed raw
+        # transaction, which must never reach logs.
+        import logging
+
+        logging.getLogger(__name__).error(
+            "EVM anchoring failed unexpectedly: %s", type(exc).__name__
+        )
         raise HTTPException(
             status_code=500,
             detail="Unexpected EVM anchoring error; inspect the anchor record before retrying",

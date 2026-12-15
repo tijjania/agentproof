@@ -1155,6 +1155,78 @@ def test_local_hardhat_evm_api_integration(
     assert repeated.status_code == 200, repeated.text
     assert repeated.json()["tx_hash"] == result["tx_hash"]
 
+    # Sequential anchoring: a second activity anchors on top of the first.
+    second_activity = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "local_evm_integration_2",
+            "description": "Second sequential anchor",
+            "severity": "info",
+            "payload": {"integration": 2},
+        },
+        headers=owner_headers,
+    )
+    assert second_activity.status_code == 201, second_activity.text
+    second_id = second_activity.json()["id"]
+    assert second_activity.json()["prev_hash"] == created_activity.json()[
+        "record_hash"
+    ]
+
+    second_anchor = client.post(
+        f"/api/v1/activities/{second_id}/anchor/evm",
+        headers=owner_headers,
+    )
+    assert second_anchor.status_code == 200, second_anchor.text
+    assert second_anchor.json()["status"] == "confirmed"
+    assert second_anchor.json()["tx_hash"] != result["tx_hash"]
+
+    # On-chain head is now the second record.
+    from eth_utils import keccak as _keccak
+
+    head = evm_anchor._get_last_anchor(_keccak(text=agent_id))
+    assert head.hex() == second_activity.json()["record_hash"]
+
+    # Real recovery: roll the row back to "prepared" (as after a crash
+    # post-broadcast) and confirm the exact saved transaction is
+    # recovered without sending a new one.
+    signer_address = evm_anchor._get_anchorer()
+    nonce_before = int(
+        evm_anchor._rpc(
+            "eth_getTransactionCount", [signer_address, "latest"]
+        ),
+        16,
+    )
+    db = TestingSession()
+    try:
+        row = db.query(EvmAnchor).filter(
+            EvmAnchor.activity_id == second_id
+        ).one()
+        assert row.signed_raw_transaction
+        row.status = "prepared"
+        row.verified = False
+        row.block_number = None
+        row.block_hash = None
+        db.commit()
+    finally:
+        db.close()
+
+    recovered = client.post(
+        f"/api/v1/activities/{second_id}/anchor/evm",
+        headers=owner_headers,
+    )
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["status"] == "confirmed"
+    assert recovered.json()["verified"] is True
+    assert recovered.json()["tx_hash"] == second_anchor.json()["tx_hash"]
+
+    nonce_after = int(
+        evm_anchor._rpc(
+            "eth_getTransactionCount", [signer_address, "latest"]
+        ),
+        16,
+    )
+    assert nonce_after == nonce_before
+
 def test_evm_anchor_anchored_activity_without_approval_is_rejected(
     client, owner_headers, agent_id
 ):
@@ -1188,3 +1260,539 @@ def test_evm_anchor_anchored_activity_without_approval_is_rejected(
 
     assert response.status_code == 409
     assert "approved approval record" in response.json()["detail"]
+
+
+# --- Phase 4 hardening: retry, ordering, DB failures, concurrency ---
+
+def _phase4_agent_with_activities(client, owner_headers, count=1):
+    agent_wallet = Account.create()
+    created = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Phase4 Agent",
+            "description": "phase4 hardening",
+            "agent_wallet": agent_wallet.address,
+            "category": "test",
+            "approval_threshold": 1,
+            "owners": [OWNER.address],
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["id"]
+    activities = []
+    for i in range(count):
+        r = client.post(
+            f"/api/v1/agents/{agent_id}/activities",
+            json={
+                "action_type": f"phase4_{i}",
+                "description": f"phase4 activity {i}",
+                "severity": "info",
+                "payload": {"i": i},
+            },
+            headers=owner_headers,
+        )
+        assert r.status_code == 201, r.text
+        activities.append(r.json())
+    return agent_id, activities
+
+
+def _phase4_configure_evm(monkeypatch):
+    monkeypatch.setattr(config, "ME_EVM_RPC_URL", "https://mock.invalid")
+    monkeypatch.setattr(config, "ME_EVM_PRIVATE_KEY", "mock-private-key")
+    monkeypatch.setattr(
+        config, "ME_EVM_ACTIVITY_ANCHOR_ADDRESS",
+        "0x1111111111111111111111111111111111111111",
+    )
+    monkeypatch.setattr(config, "ME_EVM_CHAIN_ID", 400)
+
+
+def _phase4_result(record_hash, prev_hash, tx_hash):
+    return {
+        "agent_id_bytes32": "0x" + "1" * 64,
+        "record_hash": record_hash.removeprefix("0x"),
+        "prev_hash": prev_hash.removeprefix("0x"),
+        "chain_id": 400,
+        "contract_address": "0x1111111111111111111111111111111111111111",
+        "tx_hash": tx_hash,
+        "block_number": 777,
+        "block_hash": "0x" + "b" * 64,
+        "status": "confirmed",
+        "verified": True,
+    }
+
+
+def test_evm_anchor_retry_after_pre_broadcast_failure(
+    client, owner_headers, monkeypatch
+):
+    """A failure before the signed tx is persisted must not brick retry."""
+    _phase4_configure_evm(monkeypatch)
+    agent_id, (activity,) = _phase4_agent_with_activities(
+        client, owner_headers
+    )
+    tx_hash = "0x" + "e" * 64
+    attempts = {"n": 0}
+
+    def flaky_broadcast(agent_uuid, record_hash, prev_hash,
+                        on_broadcast=None, on_prepared=None):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise evm_anchor.EvmAnchorError(
+                "On-chain chain head does not match"
+            )
+        on_prepared(tx_hash, 3, "0xdeadbeefcafe")
+        return _phase4_result(record_hash, prev_hash, tx_hash)
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", flaky_broadcast
+    )
+    url = f"/api/v1/activities/{activity['id']}/anchor/evm"
+
+    first = client.post(url, headers=owner_headers)
+    assert first.status_code == 503, first.text
+
+    db = TestingSession()
+    try:
+        row = db.query(EvmAnchor).filter(
+            EvmAnchor.activity_id == activity["id"]
+        ).one()
+        assert row.status == "failed"
+        assert row.tx_hash is None
+        assert row.signed_raw_transaction is None
+        first_row_id = row.id
+    finally:
+        db.close()
+
+    second = client.post(url, headers=owner_headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "confirmed"
+    assert second.json()["id"] == first_row_id
+    # Raw signed transaction must never appear in API responses.
+    assert "signed_raw_transaction" not in second.text
+    assert "deadbeefcafe" not in second.text
+
+
+def test_evm_anchor_out_of_order_then_sequential(
+    client, owner_headers, monkeypatch
+):
+    """Anchoring #2 before #1 fails safely; after #1, #2 succeeds."""
+    _phase4_configure_evm(monkeypatch)
+    agent_id, activities = _phase4_agent_with_activities(
+        client, owner_headers, count=2
+    )
+    first_act, second_act = activities
+    head = {"hash": first_act["prev_hash"].removeprefix("0x")}
+    anchored_order = []
+
+    def ordered_broadcast(agent_uuid, record_hash, prev_hash,
+                          on_broadcast=None, on_prepared=None):
+        if prev_hash.removeprefix("0x") != head["hash"]:
+            raise evm_anchor.EvmAnchorError(
+                "On-chain chain head does not match this activity's "
+                "previous hash. Anchor earlier activities first."
+            )
+        tx_hash = "0x" + record_hash.removeprefix("0x")[:64]
+        on_prepared(tx_hash, len(anchored_order), "0x1234")
+        head["hash"] = record_hash.removeprefix("0x")
+        anchored_order.append(record_hash)
+        return _phase4_result(record_hash, prev_hash, tx_hash)
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", ordered_broadcast
+    )
+
+    url2 = f"/api/v1/activities/{second_act['id']}/anchor/evm"
+    url1 = f"/api/v1/activities/{first_act['id']}/anchor/evm"
+
+    early = client.post(url2, headers=owner_headers)
+    assert early.status_code == 503, early.text
+
+    r1 = client.post(url1, headers=owner_headers)
+    assert r1.status_code == 200, r1.text
+
+    r2 = client.post(url2, headers=owner_headers)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["status"] == "confirmed"
+    assert anchored_order == [
+        first_act["record_hash"], second_act["record_hash"]
+    ]
+
+
+def test_evm_anchor_signed_without_hash_record_is_blocked(
+    client, owner_headers, monkeypatch
+):
+    _phase4_configure_evm(monkeypatch)
+    agent_id, (activity,) = _phase4_agent_with_activities(
+        client, owner_headers
+    )
+    db = TestingSession()
+    try:
+        db.add(EvmAnchor(
+            activity_id=activity["id"], agent_id=agent_id,
+            agent_id_bytes32="0x" + "1" * 64,
+            record_hash=activity["record_hash"],
+            prev_hash=activity["prev_hash"],
+            chain_id=400,
+            contract_address="0x1111111111111111111111111111111111111111",
+            tx_hash=None, nonce=5,
+            signed_raw_transaction="0x1234",
+            status="prepared", verified=False,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    def no_broadcast(*args, **kwargs):
+        raise AssertionError("must not broadcast over inconsistent record")
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", no_broadcast
+    )
+    r = client.post(
+        f"/api/v1/activities/{activity['id']}/anchor/evm",
+        headers=owner_headers,
+    )
+    assert r.status_code == 409, r.text
+
+
+def test_evm_anchor_db_failure_before_broadcast_then_retry(
+    client, owner_headers, monkeypatch
+):
+    """If persisting the signed tx fails, nothing broadcasts; retry works."""
+    from sqlalchemy.orm import Session as OrmSession
+
+    _phase4_configure_evm(monkeypatch)
+    agent_id, (activity,) = _phase4_agent_with_activities(
+        client, owner_headers
+    )
+    tx_hash = "0x" + "f" * 64
+    broadcasts = []
+
+    def fake_broadcast(agent_uuid, record_hash, prev_hash,
+                       on_broadcast=None, on_prepared=None):
+        # Real code persists via on_prepared BEFORE sending; if it
+        # raises, the send never happens.
+        on_prepared(tx_hash, 9, "0xabcdef")
+        broadcasts.append(tx_hash)
+        return _phase4_result(record_hash, prev_hash, tx_hash)
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", fake_broadcast
+    )
+
+    original_commit = OrmSession.commit
+    state = {"fail_prepared": True}
+
+    def flaky_commit(self):
+        if state["fail_prepared"] and any(
+            isinstance(obj, EvmAnchor) and obj.signed_raw_transaction
+            for obj in self.dirty
+        ):
+            raise RuntimeError("simulated DB failure")
+        return original_commit(self)
+
+    monkeypatch.setattr(OrmSession, "commit", flaky_commit)
+    url = f"/api/v1/activities/{activity['id']}/anchor/evm"
+
+    with TestClient(app, raise_server_exceptions=False) as raw_client:
+        first = raw_client.post(url, headers=owner_headers)
+    assert first.status_code == 500, first.text
+    assert broadcasts == []
+
+    db = TestingSession()
+    try:
+        row = db.query(EvmAnchor).filter(
+            EvmAnchor.activity_id == activity["id"]
+        ).one()
+        assert row.tx_hash is None
+        assert row.signed_raw_transaction is None
+    finally:
+        db.close()
+
+    state["fail_prepared"] = False
+    second = client.post(url, headers=owner_headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "confirmed"
+    assert broadcasts == [tx_hash]
+
+
+def test_evm_anchor_db_failure_after_broadcast_recovers_exact_tx(
+    client, owner_headers, monkeypatch
+):
+    """Finalization DB failure keeps the prepared tx for exact recovery."""
+    from sqlalchemy.orm import Session as OrmSession
+
+    _phase4_configure_evm(monkeypatch)
+    agent_id, (activity,) = _phase4_agent_with_activities(
+        client, owner_headers
+    )
+    tx_hash = "0x" + "a1" * 32
+    raw_tx = "0x" + "42" * 40
+    broadcasts = []
+
+    def fake_broadcast(agent_uuid, record_hash, prev_hash,
+                       on_broadcast=None, on_prepared=None):
+        on_prepared(tx_hash, 11, raw_tx)
+        broadcasts.append(raw_tx)
+        return _phase4_result(record_hash, prev_hash, tx_hash)
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", fake_broadcast
+    )
+
+    original_commit = OrmSession.commit
+    state = {"fail_confirmed": True}
+
+    def flaky_commit(self):
+        if state["fail_confirmed"] and any(
+            isinstance(obj, EvmAnchor) and obj.status == "confirmed"
+            for obj in self.dirty
+        ):
+            raise RuntimeError("simulated DB failure after broadcast")
+        return original_commit(self)
+
+    monkeypatch.setattr(OrmSession, "commit", flaky_commit)
+    url = f"/api/v1/activities/{activity['id']}/anchor/evm"
+
+    with TestClient(app, raise_server_exceptions=False) as raw_client:
+        first = raw_client.post(url, headers=owner_headers)
+    assert first.status_code == 500, first.text
+    assert broadcasts == [raw_tx]
+
+    db = TestingSession()
+    try:
+        row = db.query(EvmAnchor).filter(
+            EvmAnchor.activity_id == activity["id"]
+        ).one()
+        assert row.status == "prepared"
+        assert row.tx_hash == tx_hash
+        assert row.nonce == 11
+        assert row.signed_raw_transaction == raw_tx
+        assert row.verified is False
+    finally:
+        db.close()
+
+    state["fail_confirmed"] = False
+    resumed = []
+
+    def fake_resume(agent_uuid, record_hash, prev_hash,
+                    supplied_hash, nonce, supplied_raw):
+        resumed.append((supplied_hash, nonce, supplied_raw))
+        return _phase4_result(record_hash, prev_hash, tx_hash)
+
+    def no_rebroadcast(*args, **kwargs):
+        raise AssertionError("recovery must not create a new transaction")
+
+    monkeypatch.setattr(
+        evm_anchor, "resume_prepared_activity_anchor", fake_resume
+    )
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", no_rebroadcast
+    )
+
+    second = client.post(url, headers=owner_headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "confirmed"
+    assert resumed == [(tx_hash, 11, raw_tx)]
+
+
+def test_evm_anchor_uncertain_broadcast_preserved_for_recovery(
+    client, owner_headers, monkeypatch
+):
+    _phase4_configure_evm(monkeypatch)
+    agent_id, (activity,) = _phase4_agent_with_activities(
+        client, owner_headers
+    )
+    tx_hash = "0x" + "b2" * 32
+
+    def uncertain_broadcast(agent_uuid, record_hash, prev_hash,
+                            on_broadcast=None, on_prepared=None):
+        on_prepared(tx_hash, 4, "0x9999")
+        raise evm_anchor.EvmAnchorError(
+            "Broadcast outcome is uncertain. The exact signed "
+            "transaction remains saved; retry recovery later."
+        )
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", uncertain_broadcast
+    )
+    url = f"/api/v1/activities/{activity['id']}/anchor/evm"
+
+    first = client.post(url, headers=owner_headers)
+    assert first.status_code == 503, first.text
+
+    db = TestingSession()
+    try:
+        row = db.query(EvmAnchor).filter(
+            EvmAnchor.activity_id == activity["id"]
+        ).one()
+        assert row.status == "prepared"
+        assert row.tx_hash == tx_hash
+        assert row.signed_raw_transaction == "0x9999"
+        assert row.verified is False
+    finally:
+        db.close()
+
+
+def test_concurrent_activity_creation_does_not_fork_chain(
+    client, owner_headers
+):
+    import threading
+
+    from app.models import Agent
+    from app.routers.activities import log_activity
+    from app.schemas import ActivityCreate
+
+    agent_id, _ = _phase4_agent_with_activities(
+        client, owner_headers, count=0
+    )
+    errors = []
+
+    def create_one(i):
+        db = TestingSession()
+        try:
+            agent = db.get(Agent, agent_id)
+            log_activity(
+                db, agent,
+                ActivityCreate(
+                    action_type=f"concurrent_{i}",
+                    description="concurrent create",
+                    severity="info",
+                    payload={"i": i},
+                ),
+                OWNER.address,
+            )
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            db.close()
+
+    threads = [
+        threading.Thread(target=create_one, args=(i,)) for i in range(8)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors, errors
+    db = TestingSession()
+    try:
+        rows = (
+            db.query(Activity)
+            .filter(Activity.agent_id == agent_id)
+            .order_by(Activity.created_at.asc())
+            .all()
+        )
+        assert len(rows) == 8
+        # Linear chain: each prev_hash is the previous record_hash,
+        # timestamps strictly increasing in chain order.
+        for previous, current in zip(rows, rows[1:]):
+            assert current.prev_hash == previous.record_hash
+            assert current.created_at > previous.created_at
+        assert len({r.prev_hash for r in rows}) == 8
+        assert len({r.record_hash for r in rows}) == 8
+    finally:
+        db.close()
+
+
+def _phase4_concurrent_anchor_calls(activity_ids, monkeypatch):
+    """Call the endpoint function from threads with separate sessions."""
+    import threading
+    import time
+
+    from app.routers.activities import anchor_activity_evm
+
+    state = {"calls": 0, "active": 0, "max_active": 0}
+    guard = threading.Lock()
+
+    def slow_broadcast(agent_uuid, record_hash, prev_hash,
+                       on_broadcast=None, on_prepared=None):
+        with guard:
+            state["calls"] += 1
+            state["active"] += 1
+            state["max_active"] = max(state["max_active"], state["active"])
+            n = state["calls"]
+        time.sleep(0.3)
+        # Unique per activity (record_hash), like a real signed tx.
+        tx_hash = "0x" + record_hash.removeprefix("0x")[:64]
+        on_prepared(tx_hash, n, "0x1234")
+        with guard:
+            state["active"] -= 1
+        return _phase4_result(record_hash, prev_hash, tx_hash)
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", slow_broadcast
+    )
+
+    results, errors = [], []
+
+    def call(activity_id):
+        db = TestingSession()
+        try:
+            row = anchor_activity_evm(
+                activity_id, db, (OWNER.address, "jwt")
+            )
+            results.append((row.id, row.status, row.tx_hash))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            db.close()
+
+    threads = [
+        threading.Thread(target=call, args=(aid,))
+        for aid in activity_ids
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    return state, results, errors
+
+
+def test_concurrent_same_activity_broadcasts_once(
+    client, owner_headers, monkeypatch
+):
+    _phase4_configure_evm(monkeypatch)
+    agent_id, (activity,) = _phase4_agent_with_activities(
+        client, owner_headers
+    )
+    state, results, errors = _phase4_concurrent_anchor_calls(
+        [activity["id"], activity["id"]], monkeypatch
+    )
+    assert not errors, errors
+    assert state["calls"] == 1
+    assert len(results) == 2
+    assert results[0] == results[1]
+    assert results[0][1] == "confirmed"
+
+
+def test_concurrent_same_agent_anchors_are_serialized(
+    client, owner_headers, monkeypatch
+):
+    _phase4_configure_evm(monkeypatch)
+    agent_id, activities = _phase4_agent_with_activities(
+        client, owner_headers, count=2
+    )
+    state, results, errors = _phase4_concurrent_anchor_calls(
+        [a["id"] for a in activities], monkeypatch
+    )
+    assert not errors, errors
+    assert state["calls"] == 2
+    assert state["max_active"] == 1
+
+
+def test_concurrent_different_agents_anchor_in_parallel(
+    client, owner_headers, monkeypatch
+):
+    _phase4_configure_evm(monkeypatch)
+    _, (act_a,) = _phase4_agent_with_activities(client, owner_headers)
+    _, (act_b,) = _phase4_agent_with_activities(client, owner_headers)
+    state, results, errors = _phase4_concurrent_anchor_calls(
+        [act_a["id"], act_b["id"]], monkeypatch
+    )
+    assert not errors, errors
+    assert state["calls"] == 2
+    # Per-agent locks do not block other agents. (Signer nonce
+    # serialization lives inside the real broadcast, mocked here.)
+    assert state["max_active"] == 2

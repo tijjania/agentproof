@@ -28,30 +28,66 @@ def _rpc(method: str, params: list | None = None) -> Any:
         raise EvmAnchorError("EVM RPC URL is not configured")
 
     try:
-        response = httpx.post(
-            config.ME_EVM_RPC_URL,
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": method,
-                "params": params or [],
-            },
-            timeout=config.ME_EVM_HTTP_TIMEOUT,
-        )
+        # trust_env=False: the RPC endpoint is explicitly configured;
+        # ambient proxy environment variables must never reroute (or
+        # observe) signed-transaction traffic.
+        with httpx.Client(
+            timeout=config.ME_EVM_HTTP_TIMEOUT, trust_env=False
+        ) as client:
+            response = client.post(
+                config.ME_EVM_RPC_URL,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": method,
+                    "params": params or [],
+                },
+            )
         response.raise_for_status()
         body = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise EvmAnchorError(f"EVM RPC request failed: {exc}") from exc
+    except httpx.HTTPStatusError as exc:
+        # Never include the exception text: httpx embeds the full request
+        # URL, which may contain an RPC API key, and this message reaches
+        # API responses. The status code is safe to report.
+        raise EvmAnchorError(
+            f"EVM RPC request failed ({method}): "
+            f"HTTP {exc.response.status_code}"
+        ) from exc
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        raise EvmAnchorError(
+            f"EVM RPC request failed ({method}): "
+            f"{type(exc).__name__}"
+        ) from exc
 
     if body.get("error"):
-        raise EvmAnchorError(
-            f"EVM RPC error: {body['error'].get('message', 'unknown error')}"
-        )
+        message = str(body["error"].get("message", "unknown error"))[:200]
+        raise EvmAnchorError(f"EVM RPC error ({method}): {message}")
 
     if "result" not in body:
         raise EvmAnchorError("EVM RPC returned no result")
 
     return body["result"]
+
+
+def _hex_int(value: Any, field: str) -> int:
+    """Parse an RPC quantity that may be a hex string or a plain integer.
+
+    Standard JSON-RPC returns hex strings, but some clients return ints.
+    Anything else is a malformed response and must surface as an
+    EvmAnchorError, never an uncaught TypeError/ValueError (HTTP 500).
+    """
+    if isinstance(value, bool):
+        raise EvmAnchorError(f"Invalid {field} in RPC response")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value, 16)
+        except ValueError as exc:
+            raise EvmAnchorError(
+                f"Invalid {field} in RPC response"
+            ) from exc
+    raise EvmAnchorError(f"Invalid {field} in RPC response")
 
 
 def _bytes32(value: str, field: str) -> bytes:
@@ -136,9 +172,9 @@ def _verify_record(agent_id: bytes, record_hash: bytes) -> bool:
 def _verify_canonical_block(receipt: dict) -> tuple[int, str]:
     """Verify that a transaction receipt belongs to the canonical block."""
     try:
-        block_number = int(receipt["blockNumber"], 16)
+        block_number = _hex_int(receipt["blockNumber"], "receipt block number")
         receipt_hash = receipt["blockHash"]
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError) as exc:
         raise EvmAnchorError("Receipt has invalid block information") from exc
 
     if not isinstance(receipt_hash, str) or len(receipt_hash) != 66:
@@ -205,7 +241,7 @@ def broadcast_activity_anchor(
     contract = to_checksum_address(contract)
 
     # Confirm the RPC is connected to the configured network.
-    actual_chain_id = int(_rpc("eth_chainId"), 16)
+    actual_chain_id = _hex_int(_rpc("eth_chainId"), "chain ID")
 
     if actual_chain_id != config.ME_EVM_CHAIN_ID:
         raise EvmAnchorError(
@@ -260,16 +296,17 @@ def broadcast_activity_anchor(
 
         transaction = {
             "chainId": actual_chain_id,
-            "nonce": int(
-                _rpc("eth_getTransactionCount", [signer_address, "pending"]), 16
+            "nonce": _hex_int(
+                _rpc("eth_getTransactionCount", [signer_address, "pending"]),
+                "signer nonce",
             ),
             "to": contract,
             "value": 0,
             "data": "0x" + calldata.hex(),
-            "gasPrice": int(_rpc("eth_gasPrice"), 16),
+            "gasPrice": _hex_int(_rpc("eth_gasPrice"), "gas price"),
         }
 
-        estimated_gas = int(
+        estimated_gas = _hex_int(
             _rpc(
                 "eth_estimateGas",
                 [
@@ -281,7 +318,7 @@ def broadcast_activity_anchor(
                     }
                 ],
             ),
-            16,
+            "gas estimate",
         )
 
         transaction["gas"] = estimated_gas * 120 // 100
@@ -309,7 +346,19 @@ def broadcast_activity_anchor(
     # Wait for the actual transaction receipt.
     receipt = _wait_for_receipt(tx_hash)
 
-    receipt_status = int(receipt.get("status", "0x0"), 16)
+    # Authenticate the receipt exactly as recovery does: a buggy or
+    # malicious RPC must not be able to substitute another transaction's
+    # receipt for the one we broadcast.
+    if (receipt.get("transactionHash") or "").lower() != tx_hash.lower():
+        raise EvmAnchorError("Receipt transaction hash does not match")
+
+    if (receipt.get("to") or "").lower() != contract.lower():
+        raise EvmAnchorError("Receipt destination does not match ActivityAnchor")
+
+    if (receipt.get("from") or "").lower() != signer_address.lower():
+        raise EvmAnchorError("Receipt sender does not match the signer")
+
+    receipt_status = _hex_int(receipt.get("status", "0x0"), "receipt status")
 
     if receipt_status != 1:
         raise EvmAnchorError(
@@ -357,7 +406,7 @@ def confirm_activity_anchor(
         raise EvmAnchorError("Invalid or missing ActivityAnchor contract address")
 
     contract = to_checksum_address(contract)
-    actual_chain_id = int(_rpc("eth_chainId"), 16)
+    actual_chain_id = _hex_int(_rpc("eth_chainId"), "chain ID")
 
     if actual_chain_id != config.ME_EVM_CHAIN_ID:
         raise EvmAnchorError("Wrong EVM network during transaction recovery")
@@ -388,9 +437,35 @@ def confirm_activity_anchor(
     if (transaction.get("from") or "").lower() != authorized_anchorer.lower():
         raise EvmAnchorError("Transaction sender is not the authorized anchorer")
 
+    # Many nodes omit chainId for legacy (type-0) transactions; the
+    # EIP-155 v value encodes it. Derive from v when absent, and
+    # require agreement when both are present.
     transaction_chain_id = transaction.get("chainId")
-    if transaction_chain_id is None or int(transaction_chain_id, 16) != actual_chain_id:
+    v_value = transaction.get("v")
+    derived_chain_id = None
+    if v_value is not None:
+        v_int = _hex_int(v_value, "transaction v")
+        if v_int >= 35:
+            derived_chain_id = (v_int - 35) // 2
+    if transaction_chain_id is not None:
+        parsed_chain_id = _hex_int(
+            transaction_chain_id, "transaction chain ID"
+        )
+        if (
+            derived_chain_id is not None
+            and derived_chain_id != parsed_chain_id
+        ):
+            raise EvmAnchorError(
+                "Transaction chain ID does not match its EIP-155 signature"
+            )
+        transaction_chain_id = parsed_chain_id
+    else:
+        transaction_chain_id = derived_chain_id
+    if transaction_chain_id != actual_chain_id:
         raise EvmAnchorError("Transaction chain ID does not match configured network")
+
+    if _hex_int(transaction.get("value", "0x0"), "transaction value") != 0:
+        raise EvmAnchorError("Transaction unexpectedly transfers value")
 
     expected_calldata = (
         _selector("anchorActivity(bytes32,bytes32,bytes32)")
@@ -412,7 +487,10 @@ def confirm_activity_anchor(
     if (receipt.get("to") or "").lower() != contract.lower():
         raise EvmAnchorError("Receipt destination does not match ActivityAnchor")
 
-    if int(receipt.get("status", "0x0"), 16) != 1:
+    if (receipt.get("from") or "").lower() != authorized_anchorer.lower():
+        raise EvmAnchorError("Receipt sender is not the authorized anchorer")
+
+    if _hex_int(receipt.get("status", "0x0"), "receipt status") != 1:
         raise EvmAnchorError(f"EVM transaction reverted: {tx_hash}")
 
     block_number, block_hash = _verify_canonical_block(receipt)
@@ -460,7 +538,7 @@ def resume_prepared_activity_anchor(
     if not isinstance(raw_transaction, str) or not raw_transaction.startswith("0x"):
         raise EvmAnchorError("Saved signed transaction is missing or invalid")
 
-    actual_chain_id = int(_rpc("eth_chainId"), 16)
+    actual_chain_id = _hex_int(_rpc("eth_chainId"), "chain ID")
     if actual_chain_id != config.ME_EVM_CHAIN_ID:
         raise EvmAnchorError("Wrong EVM network during transaction recovery")
 
@@ -543,12 +621,12 @@ def resume_prepared_activity_anchor(
         )
 
         if known_transaction is None:
-            pending_nonce = int(
+            pending_nonce = _hex_int(
                 _rpc(
                     "eth_getTransactionCount",
                     [recovered_signer, "pending"],
                 ),
-                16,
+                "signer nonce",
             )
 
             # A higher pending nonce means another transaction has already

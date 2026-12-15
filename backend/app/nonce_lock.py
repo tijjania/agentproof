@@ -83,3 +83,11 @@ def agent_anchor_lock(agent_id: str):
 
     with signer_nonce_lock(f"agent-anchor:{agent_id}"):
         yield
+
+
+# Activity creation appends to the same per-agent hash chain that
+# anchoring reads, so it shares the per-agent serialization lock.
+# Lock ordering everywhere: agent lock first, signer nonce lock second
+# (the signer lock is a leaf; nothing acquires an agent lock while
+# holding it), so no deadlock cycle exists.
+agent_write_lock = agent_anchor_lock
