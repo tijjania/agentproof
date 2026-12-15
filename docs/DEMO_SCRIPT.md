@@ -29,11 +29,14 @@ agent becomes verified. "Ownership is a signature, not a username."
 
 Open Activity: hash-chained rows. Click **Verify** on a row — recomputed
 `record_hash` matches, chain links valid.
-Click **Anchor**: the backend fetches the live latest Meta Earth block and
-stores the checkpoint. Open the Blockchain page: the anchor shows the real
-block height and hash, and `tx_hash` is honestly shown as "checkpointed, not
-broadcast" — we never fake a transaction. Note the live checkpoint card at the
-top (height ~5.64M, advancing every ~3 s).
+Click **Hub checkpoint**: the backend fetches the live latest Meta Earth Hub
+block and stores the checkpoint. Open the Blockchain page: the anchor shows
+the real block height and hash, honestly labelled "checkpointed, not
+broadcast" — a Hub checkpoint is not an EVM transaction and we never fake
+one. Then show the agent page **EVM anchor** section: state **Not Anchored**
+until contracts are deployed and configured; after an authorized deployment
+this shows Pending → Confirmed with the real tx hash. Do not claim an EVM
+anchor exists before that deployment.
 
 ## 2:15–3:15 — Human approval for sensitive actions (Approvals / Risk)
 
