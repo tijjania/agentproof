@@ -1,0 +1,41 @@
+name: Contracts CI
+
+# Compile and test the Solidity contracts on every pull request to
+# main. Runs entirely locally on the runner: no private keys, no
+# wallet secrets, no deployment, and no external network access
+# beyond installing dependencies from the lockfile.
+
+"on":
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Hardhat compile and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+
+      - name: Install dependencies from lockfile
+        run: npm ci
+
+      - name: Compile contracts
+        run: npx hardhat compile
+
+      - name: Run Hardhat test suite
+        run: npx hardhat test

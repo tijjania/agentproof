@@ -1,104 +1,168 @@
 const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
+const {
+  isLocalNetwork,
+  validateDeploymentEnv,
+  assertExpectedChainId,
+  buildDeploymentRecord,
+  verifyActivityAnchor,
+} = require("./lib/deploy-utils");
 
+/**
+ * Deploy AgentRegistry, ActivityAnchor, and Reputation.
+ *
+ * Roles are deliberately separate on non-local networks:
+ * - deployer (PRIVATE_KEY): contract admin; used only for deployment.
+ * - service wallet (SERVICE_WALLET_ADDRESS): ActivityAnchor anchorer
+ *   and Reputation oracle; its private key lives only in the backend
+ *   (Render ME_EVM_PRIVATE_KEY), never in this repo.
+ *
+ * Preflight validation runs before any transaction. The deployment
+ * record (deployments/<network>.json) is written only after every
+ * contract is deployed AND verified on-chain (bytecode, anchorer,
+ * admin, genesis chain head). Nothing is written on preflight
+ * failure, and no address or tx hash is ever invented.
+ */
 async function main() {
   const network = hre.network.name;
-  const rpcUrl = hre.network.config.url;
-  const accounts = hre.network.config.accounts || [];
-
-  if (network !== "hardhat" && network !== "localhost") {
-    if (!rpcUrl || !accounts.length) {
-      throw new Error(
-        "NOT_DEPLOYED: configure ME_EVM_RPC_URL and PRIVATE_KEY in .env."
-      );
-    }
-  }
-
-  const providerNetwork = await hre.ethers.provider.getNetwork();
-  const chainId = providerNetwork.chainId;
-
-  if (network === "mechain" && chainId !== 400n) {
-    throw new Error(
-      `NOT_DEPLOYED: expected Meta Earth EVM chain ID 400, received ${chainId}.`
-    );
-  }
+  const local = isLocalNetwork(network);
+  const rpcUrl = hre.network.config.url || process.env.ME_EVM_RPC_URL || "";
+  const serviceWalletEnv = process.env.SERVICE_WALLET_ADDRESS || "";
 
   const [deployer] = await hre.ethers.getSigners();
+  const deployerAddress = deployer ? deployer.address : "";
 
+  const problems = validateDeploymentEnv({
+    network,
+    rpcUrl,
+    privateKey: process.env.PRIVATE_KEY || "",
+    serviceWallet: serviceWalletEnv,
+    deployerAddress,
+  });
+  if (problems.length) {
+    throw new Error(
+      "NOT_DEPLOYED: deployment preflight failed:\n- " +
+        problems.join("\n- ")
+    );
+  }
   if (!deployer) {
     throw new Error("NOT_DEPLOYED: no deployer account available.");
   }
 
-  let serviceWallet = deployer.address;
+  const providerNetwork = await hre.ethers.provider.getNetwork();
+  const chainId = assertExpectedChainId(network, providerNetwork.chainId);
 
-  if (network === "mechain") {
-    const configuredWallet = process.env.SERVICE_WALLET_ADDRESS;
+  const serviceWallet = local
+    ? deployerAddress
+    : hre.ethers.getAddress(serviceWalletEnv);
 
-    if (!configuredWallet) {
-      throw new Error(
-        "NOT_DEPLOYED: SERVICE_WALLET_ADDRESS is required for mechain."
-      );
-    }
-
-    serviceWallet = hre.ethers.getAddress(configuredWallet);
-
-    if (serviceWallet === hre.ethers.ZeroAddress) {
-      throw new Error("NOT_DEPLOYED: service wallet cannot be zero address.");
-    }
-
-    if (serviceWallet.toLowerCase() === deployer.address.toLowerCase()) {
-      throw new Error(
-        "NOT_DEPLOYED: service wallet must be different from the deployer."
-      );
-    }
-  }
-  console.log("Deploying with account:", deployer.address);
-  console.log("Backend service wallet:", serviceWallet);
+  const balance = await hre.ethers.provider.getBalance(deployerAddress);
   console.log("Network:", network, "| Chain ID:", chainId.toString());
+  console.log("Deployer (admin):", deployerAddress);
+  console.log("Service wallet (anchorer/oracle):", serviceWallet);
+  console.log(
+    "Deployer balance:",
+    hre.ethers.formatEther(balance),
+    local ? "ETH (local)" : "MEC (testnet)"
+  );
+  if (balance === 0n) {
+    throw new Error(
+      "NOT_DEPLOYED: deployer balance is zero. Fund the deployer " +
+        "wallet from the Meta Earth testnet faucet first " +
+        "(https://www.mec.me/en-US/faucet)."
+    );
+  }
 
-  const Registry = await hre.ethers.getContractFactory("AgentRegistry");
-  const registry = await Registry.deploy();
-  await registry.waitForDeployment();
-  const registryAddr = await registry.getAddress();
+  const contracts = {};
+  const transactions = {};
 
-  const Anchor = await hre.ethers.getContractFactory("ActivityAnchor");
-  const anchor = await Anchor.deploy(serviceWallet);
-  await anchor.waitForDeployment();
-  const anchorAddr = await anchor.getAddress();
+  async function deploy(name, args) {
+    const factory = await hre.ethers.getContractFactory(name);
+    const contract = await factory.deploy(...args);
+    const deployTx = contract.deploymentTransaction();
+    console.log(`${name} deployment tx submitted:`, deployTx.hash);
+    const receipt = await deployTx.wait();
+    if (!receipt || receipt.status !== 1) {
+      throw new Error(
+        `${name} deployment transaction failed or reverted: ${deployTx.hash}`
+      );
+    }
+    await contract.waitForDeployment();
+    const address = await contract.getAddress();
+    const code = await hre.ethers.provider.getCode(address);
+    if (!code || code === "0x") {
+      throw new Error(
+        `${name} has no deployed bytecode at ${address} ` +
+          `(tx ${deployTx.hash})`
+      );
+    }
+    contracts[name] = address;
+    transactions[name] = {
+      hash: deployTx.hash,
+      blockNumber: receipt.blockNumber,
+      status: receipt.status,
+    };
+    console.log(`${name}:`, address, "| block", receipt.blockNumber);
+    return contract;
+  }
 
-  const Reputation = await hre.ethers.getContractFactory("Reputation");
-  const reputation = await Reputation.deploy(serviceWallet);
-  await reputation.waitForDeployment();
-  const reputationAddr = await reputation.getAddress();
+  await deploy("AgentRegistry", []);
+  const anchor = await deploy("ActivityAnchor", [serviceWallet]);
+  const reputation = await deploy("Reputation", [serviceWallet]);
 
-  const out = {
+  // Post-deployment verification against live chain state.
+  const anchorProblems = await verifyActivityAnchor({
+    contract: anchor,
+    contractAddress: contracts.ActivityAnchor,
+    expectedAnchorer: serviceWallet,
+    expectedAdmin: deployerAddress,
+    getCode: (addr) => hre.ethers.provider.getCode(addr),
+  });
+  if (anchorProblems.length) {
+    throw new Error(
+      "DEPLOYED_BUT_UNVERIFIED: ActivityAnchor verification failed:\n- " +
+        anchorProblems.join("\n- ") +
+        `\nDeployment tx: ${transactions.ActivityAnchor.hash}. ` +
+        "Investigate before configuring the backend."
+    );
+  }
+  const oracle = await reputation.oracle();
+  if (oracle.toLowerCase() !== serviceWallet.toLowerCase()) {
+    throw new Error(
+      `DEPLOYED_BUT_UNVERIFIED: Reputation oracle() is ${oracle}, ` +
+        `expected ${serviceWallet}`
+    );
+  }
+  console.log(
+    "Verification passed: bytecode present, anchorer and admin " +
+      "correct, genesis chain head empty, oracle correct."
+  );
+
+  const artifact = await hre.artifacts.readArtifact("ActivityAnchor");
+  const record = buildDeploymentRecord({
     network,
-    chainId: chainId.toString(),
-    deployer: deployer.address,
+    chainId,
+    deployer: deployerAddress,
     serviceWallet,
-    deployedAt: new Date().toISOString(),
-    contracts: {
-      AgentRegistry: registryAddr,
-      ActivityAnchor: anchorAddr,
-      Reputation: reputationAddr,
-    },
-    note: "Real deployment addresses returned by the network. Do not edit by hand.",
-  };
+    contracts,
+    transactions,
+    activityAnchorAbi: artifact.abi,
+  });
 
   const dir = path.join(__dirname, "..", "deployments");
   fs.mkdirSync(dir, { recursive: true });
-
   const file = path.join(dir, network + ".json");
-  fs.writeFileSync(file, JSON.stringify(out, null, 2));
-
-  console.log("AgentRegistry:", registryAddr);
-  console.log("ActivityAnchor:", anchorAddr);
-  console.log("Reputation:", reputationAddr);
+  fs.writeFileSync(file, JSON.stringify(record, null, 2));
   console.log("Wrote", file);
+  console.log(
+    "Next: set ME_EVM_ACTIVITY_ANCHOR_ADDRESS=" +
+      contracts.ActivityAnchor +
+      " in the Render backend environment (see contracts/DEPLOYMENT.md)."
+  );
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error(err.message || err);
   process.exitCode = 1;
 });
