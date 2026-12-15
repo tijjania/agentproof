@@ -1,7 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, formatDateTime, shortAddr, toAgentOrNull, type Activity, type Agent, type Reputation } from "../../../lib/api";
+import { api, formatDateTime, shortAddr, shortHash, toAgentOrNull, type Activity, type Agent, type Reputation } from "../../../lib/api";
+import {
+  EVM_ANCHOR_LABELS,
+  evmAnchorDescription,
+  evmAnchorErrorMessage,
+  evmAnchorState,
+  type EvmAnchor,
+} from "../../../lib/evm-anchor";
 import { useConnectedWallet } from "../../../lib/client-state";
 import { demoAgentById, getDemoActivities, getDemoReputation } from "../../../lib/demo";
 import { ReputationGauge, RiskBadge, StatusBadge } from "../../../components/ui";
@@ -19,6 +26,8 @@ export default function AgentDetailPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [anchorBusy, setAnchorBusy] = useState<string | null>(null);
+  const [evmBusy, setEvmBusy] = useState<string | null>(null);
+  const [evmAnchors, setEvmAnchors] = useState<Record<string, EvmAnchor>>({});
   // Read wallet state through a hydration-safe external-store subscription.
   const connectedWallet = useConnectedWallet();
 
@@ -118,6 +127,24 @@ export default function AgentDetailPage() {
     }
   }
 
+  async function anchorEvm(activityId: string) {
+    setEvmBusy(activityId); setNote("");
+    try {
+      const result = await api.anchorActivityEvm(activityId);
+      setEvmAnchors((prev) => ({ ...prev, [activityId]: result }));
+      const state = evmAnchorState(result);
+      setNote(
+        state === "confirmed"
+          ? `EVM anchored on Meta Earth Testnet (chain ${result.chain_id}), tx ${shortHash(result.tx_hash ?? "")}, block ${result.block_number ?? "—"}.`
+          : `EVM anchor state: ${EVM_ANCHOR_LABELS[state]}. ${evmAnchorDescription(state)}`
+      );
+    } catch (e) {
+      setNote(evmAnchorErrorMessage(e));
+    } finally {
+      setEvmBusy(null);
+    }
+  }
+
   async function recompute() {
     if (!agent) return;
     setBusy(true);
@@ -187,15 +214,65 @@ export default function AgentDetailPage() {
       <div className="card mt">
         <h2>Activities ({activities.length})</h2>
         <ActivityTable activities={activities} agents={[agent]} showAgent={false} />
-        <h3 className="mt">Anchor to Meta Earth</h3>
-        <p className="muted small">Anchoring fetches the live Meta Earth latest block and stores a checkpoint (block height + hash). A tx hash is only shown when a real broadcast exists — it is never invented.</p>
+        <h3 className="mt">Hub checkpoint (Meta Earth Hub, mechain_400-1)</h3>
+        <p className="muted small">Checkpointing fetches the live Meta Earth Hub latest block and stores it (block height + hash) next to the record hash. This is not an EVM transaction and no tx hash is claimed for it.</p>
         <div className="row gap">
           {activities.filter((a) => a.status !== "anchored").slice(0, 5).map((a) => (
             <button key={a.id} className="btn btn-teal btn-small" disabled={offline || anchorBusy === a.id} onClick={() => anchor(a.id)}>
               {anchorBusy === a.id ? "Anchoring…" : `Anchor ${a.action_type}`}
             </button>
           ))}
-          {activities.filter((a) => a.status !== "anchored").length === 0 ? <span className="muted small">All activities are anchored.</span> : null}
+          {activities.filter((a) => a.status !== "anchored").length === 0 ? <span className="muted small">All activities are checkpointed.</span> : null}
+        </div>
+        <h3 className="mt">EVM anchor (Meta Earth EVM Testnet, chain ID 400)</h3>
+        <p className="muted small">
+          Broadcasts a real ActivityAnchor transaction through the backend signer.
+          States: Not Anchored, Pending, Confirmed, Failed, Verification Error.
+          A transaction hash is shown only when a real broadcast exists. No explorer
+          link is shown because no official EVM explorer URL has been verified;
+          verification is RPC-based. State shown here is from this session;
+          the backend record is authoritative and re-clicking safely recovers
+          an existing anchor instead of broadcasting a duplicate.
+        </p>
+        <div className="row gap">
+          {activities.slice(0, 5).map((a) => {
+            const record = evmAnchors[a.id];
+            const state = evmAnchorState(record);
+            return (
+              <span key={a.id} className="row gap" style={{ alignItems: "center" }}>
+                <button
+                  className="btn btn-small"
+                  disabled={
+                    offline ||
+                    evmBusy === a.id ||
+                    state === "confirmed" ||
+                    a.status === "pending_approval" ||
+                    a.status === "rejected"
+                  }
+                  onClick={() => anchorEvm(a.id)}
+                  aria-label={`EVM anchor ${a.action_type}`}
+                >
+                  {evmBusy === a.id ? "Anchoring…" : `EVM anchor ${a.action_type}`}
+                </button>
+                <span className={`badge status-${state === "confirmed" ? "anchored" : state === "pending" ? "pending" : state === "not_anchored" ? "logged" : "rejected"}`}>
+                  {EVM_ANCHOR_LABELS[state]}
+                </span>
+                {state === "confirmed" && record?.tx_hash ? (
+                  <span className="muted small">
+                    tx <code title={record.tx_hash}>{shortHash(record.tx_hash)}</code>
+                    {" · block "}{record.block_number}
+                    {" · contract "}<code title={record.contract_address}>{shortAddr(record.contract_address)}</code>
+                    {" · record "}<code title={record.record_hash}>{shortHash(record.record_hash)}</code>
+                    {" · prev "}<code title={record.prev_hash}>{shortHash(record.prev_hash)}</code>
+                  </span>
+                ) : null}
+                {a.status === "pending_approval" || a.status === "rejected" ? (
+                  <span className="muted small">requires approved approval first</span>
+                ) : null}
+              </span>
+            );
+          })}
+          {activities.length === 0 ? <span className="muted small">No activities yet.</span> : null}
         </div>
       </div>
     </div>
