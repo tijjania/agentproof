@@ -170,6 +170,24 @@ class AnchorOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class EvmAnchorOut(BaseModel):
+    id: str
+    activity_id: str
+    agent_id: str
+    agent_id_bytes32: str
+    record_hash: str
+    prev_hash: str
+    chain_id: int
+    contract_address: str
+    tx_hash: Optional[str] = None
+    block_number: Optional[int] = None
+    block_hash: Optional[str] = None
+    status: str
+    verified: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
 # ---- Approvals ----
 class ApprovalCreate(BaseModel):
     agent_id: str = Field(min_length=1)

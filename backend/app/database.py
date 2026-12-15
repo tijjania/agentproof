@@ -17,7 +17,8 @@ failure this pin fixes.
 """
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import DATABASE_URL
@@ -61,6 +62,25 @@ engine = create_engine(
     pool_recycle=300,
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+@event.listens_for(Engine, "connect")
+def _sqlite_concurrency_pragmas(dbapi_connection, _record):
+    """Make local SQLite safe for concurrent writers.
+
+    WAL lets readers proceed while one writer commits, and a generous
+    busy_timeout makes contending writers queue instead of failing with
+    "database is locked" (e.g. parallel activity creation/anchoring).
+    Production PostgreSQL is unaffected. Registered on the Engine class
+    so test engines get the same behaviour as the application engine.
+    """
+    if dbapi_connection.__class__.__module__.startswith("sqlite3"):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
+        finally:
+            cursor.close()
 
 
 class Base(DeclarativeBase):
