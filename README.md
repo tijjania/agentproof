@@ -7,13 +7,19 @@ who owns them, monitor what they do, score their reputation, require human
 multi-owner approval for sensitive actions, and anchor tamper-evident activity
 records against the Meta Earth testnet.
 
-> **Honest status (2026-12-02).** The full MVP runs end-to-end locally and
-> against the **live** Meta Earth testnet. Contracts are compiled and tested
-> locally (19/19) but **not yet deployed on-chain** — no funded deployer wallet
-> existed in this environment, and no deployment address or transaction hash is
-> claimed anywhere in this repo. Anchors are therefore *checkpoints* against a
-> real live block (height + hash fetched from Meta Earth), with `tx_hash: null`
-> until a real broadcast happens. See `contracts/META_EARTH_INTEGRATION.md`.
+> **Honest status (2026-12-15).** The MVP runs end-to-end locally and
+> against the **live** Meta Earth Hub testnet. Contracts compile and
+> **56 Hardhat tests pass**; backend **94 tests pass, 1 skipped**;
+> frontend **19 tests pass** with clean type-check, lint, and build.
+> Contracts are **not yet deployed on Meta Earth EVM Testnet** — deployment
+> preparation, verification hardening, and CI are merged, but deployment
+> itself awaits funded wallets and explicit authorization. No deployment
+> address or transaction hash is claimed anywhere in this repo. Hub anchors
+> are *checkpoints* against a real live block (`tx_hash: null`); EVM
+> anchoring is implemented and tested locally and activates only after a
+> real deployment. See `contracts/DEPLOYMENT.md` (runbook),
+> `docs/PHASE6_READINESS.md` (readiness/blockers), and
+> `docs/SUBMISSION_CHECKLIST.md`.
 
 ## Live Meta Earth facts (verified 2026-12-02, not copied from memory)
 
@@ -34,8 +40,8 @@ Meta Earth is modular: Cosmos Hub (settlement, Tendermint) + Rollup execution
 layer (WASM / EVM-compatible JSON-RPC per the official docs) + Celestia-based
 data-availability layer. AgentProof's Solidity contracts target the
 EVM-compatible Rollup; the backend checkpoints activity hashes against the
-live Hub. The Hub Tendermint RPC is **not** an EVM endpoint — the deploy config
-has no default RPC URL on purpose.
+live Hub. The Hub Tendermint RPC is **not** an EVM endpoint — the EVM deploy config
+(`ME_EVM_RPC_URL`, chain ID 400) is kept strictly separate from Hub config.
 
 ## What it does (all 12 required features)
 
@@ -43,7 +49,7 @@ has no default RPC URL on purpose.
 2. **Cryptographically verifiable ownership** — EIP-191 challenge/response (`/auth`, `/agents/{id}/verify-ownership`); on-chain `ecrecover` in `AgentRegistry`.
 3. **Activity monitoring** — every agent action logged with severity and payload hash.
 4. **Tamper-evident records** — SHA-256 hash chain (`record_hash = H(prev_hash ‖ payload_hash ‖ ts)`), verifiable via `/activities/{id}/verify`.
-5. **On-chain anchoring** — anchor checkpoints a record against a live Meta Earth block; Solidity `ActivityAnchor` enforces the chain on-chain.
+5. **Anchoring** — Hub checkpoint against a live Meta Earth block today; EVM `ActivityAnchor` anchoring implemented/tested, pending authorized deployment (never conflated).
 6. **Reputation scoring** — deterministic 0–100 formula (see `docs/ARCHITECTURE.md`).
 7. **Risk classification** — low / medium / high / critical rules (burst, critical severity, sensitive action without approval, failed signature, low reputation).
 8. **Multi-owner approvals** — per-agent threshold; votes only from listed owners; threshold auto-approves/rejects the linked activity.
@@ -57,7 +63,7 @@ has no default RPC URL on purpose.
 ```
 agentproof/
 ├── backend/    FastAPI + SQLAlchemy (SQLite file, DATABASE_URL → Postgres)
-├── frontend/   Next.js 14 + TypeScript App Router (11 routes)
+├── frontend/   Next.js 16 + TypeScript App Router (11 routes)
 ├── contracts/  Solidity + Hardhat (AgentRegistry, ActivityAnchor, Reputation)
 ├── docs/       ARCHITECTURE.md, TEST_REPORT.md, DEMO_SCRIPT.md, HACKATHON_SUMMARY.md
 ├── scripts/    run-all.sh

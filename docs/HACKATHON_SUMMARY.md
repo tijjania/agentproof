@@ -36,14 +36,17 @@ script is ready and refuses to fabricate one.
 
 ## Tech stack
 
-Next.js 14 + TypeScript · Python FastAPI + SQLAlchemy (SQLite / Postgres) ·
+Next.js 16 + TypeScript · Python FastAPI + SQLAlchemy (SQLite / Postgres) ·
 Solidity 0.8.20 + Hardhat · ethers v6 · Meta Earth testnet (`mechain_400-1`).
 
 ## Test evidence
 
-Backend 15/15 pytest · Contracts 19/19 Hardhat · Frontend build clean +
-pages return 200 · Scripted end-to-end wallet flow passed, anchor
-checkpointed at live block 5,639,414. Full report: `docs/TEST_REPORT.md`.
+Contracts 56 Hardhat tests passing (CI on PRs to main) · Backend 94
+pytest passing, 1 skipped (gated local-Hardhat integration) · Frontend
+19 tests passing, TypeScript/lint/production build clean · Hub anchor
+checkpointed at live block 5,639,414 during initial E2E. EVM anchoring
+is implemented and failure-tested but **not deployed**; see
+`docs/PHASE6_READINESS.md` and `docs/SUBMISSION_CHECKLIST.md`.
 
 ## Team roles (as built)
 
