@@ -63,7 +63,7 @@ live Hub. The Hub Tendermint RPC is **not** an EVM endpoint — the EVM deploy c
 ```
 agentproof/
 ├── backend/    FastAPI + SQLAlchemy (SQLite file, DATABASE_URL → Postgres)
-├── frontend/   Next.js 14 + TypeScript App Router (11 routes)
+├── frontend/   Next.js 16 + TypeScript App Router (11 routes)
 ├── contracts/  Solidity + Hardhat (AgentRegistry, ActivityAnchor, Reputation)
 ├── docs/       ARCHITECTURE.md, TEST_REPORT.md, DEMO_SCRIPT.md, HACKATHON_SUMMARY.md
 ├── scripts/    run-all.sh

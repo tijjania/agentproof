@@ -36,7 +36,7 @@ script is ready and refuses to fabricate one.
 
 ## Tech stack
 
-Next.js 14 + TypeScript · Python FastAPI + SQLAlchemy (SQLite / Postgres) ·
+Next.js 16 + TypeScript · Python FastAPI + SQLAlchemy (SQLite / Postgres) ·
 Solidity 0.8.20 + Hardhat · ethers v6 · Meta Earth testnet (`mechain_400-1`).
 
 ## Test evidence

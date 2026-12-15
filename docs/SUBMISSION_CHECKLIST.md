@@ -1,6 +1,8 @@
 # AgentProof — HARBOR Submission Checklist & Requirement Map
 
 Deadline: **2026-12-21 15:59 UTC**. Status as of 2026-12-15.
+Note: `docs/PHASE6_READINESS.md` arrives with the Phase 6 PR; merge
+Phase 6 before or together with this document so references resolve.
 Nothing in this document claims a deployment, transaction, user
 count, partnership, or benchmark that has not been verified.
 
