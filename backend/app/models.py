@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -143,4 +143,36 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(128), nullable=False)
     resource: Mapped[str] = mapped_column(String(256), nullable=False)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class EvmAnchor(Base):
+    __tablename__ = "evm_anchors"
+    __table_args__ = (
+        UniqueConstraint("activity_id", name="uq_evm_anchors_activity_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    activity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+
+    agent_id_bytes32: Mapped[str] = mapped_column(String(66), nullable=False)
+    record_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    chain_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    contract_address: Mapped[str] = mapped_column(String(42), nullable=False)
+
+    tx_hash: Mapped[str | None] = mapped_column(
+        String(66), nullable=True, unique=True
+    )
+    nonce: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    signed_raw_transaction: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    block_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    block_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

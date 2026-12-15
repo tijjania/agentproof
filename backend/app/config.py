@@ -26,3 +26,11 @@ ME_HTTP_TIMEOUT = float(os.environ.get("ME_HTTP_TIMEOUT", "15"))
 ME_STATUS_CACHE_SECONDS = 10
 APP_VERSION = "0.1.0"
 NONCE_TTL_SECONDS = 600
+# Meta Earth EVM — separate from the Hub Tendermint RPC.
+ME_EVM_RPC_URL = os.environ.get("ME_EVM_RPC_URL", "")
+ME_EVM_CHAIN_ID = int(os.environ.get("ME_EVM_CHAIN_ID", "400"))
+ME_EVM_ACTIVITY_ANCHOR_ADDRESS = os.environ.get(
+    "ME_EVM_ACTIVITY_ANCHOR_ADDRESS", ""
+)
+ME_EVM_PRIVATE_KEY = os.environ.get("ME_EVM_PRIVATE_KEY", "")
+ME_EVM_HTTP_TIMEOUT = float(os.environ.get("ME_EVM_HTTP_TIMEOUT", "20"))

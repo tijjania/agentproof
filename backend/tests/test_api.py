@@ -18,9 +18,10 @@ from sqlalchemy.pool import NullPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import metaearth  # noqa: E402
+from app import metaearth, evm_anchor, config  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import Activity, AuditLog, EvmAnchor  # noqa: E402
 from app.security import approval_vote_message  # noqa: E402
 
 TEST_DB = Path(__file__).resolve().parent / "test_agentproof.db"
@@ -783,3 +784,407 @@ def test_pending_approval_activity_cannot_be_anchored(
         headers=owner_headers,
     )
     assert response.status_code == 409
+
+
+def test_evm_anchor_success_and_idempotency(
+    client, owner_headers, agent_id, monkeypatch
+):
+    """A successful EVM anchor is persisted and never broadcast twice."""
+    monkeypatch.setattr(config, "ME_EVM_RPC_URL", "https://mock.invalid")
+    monkeypatch.setattr(config, "ME_EVM_PRIVATE_KEY", "mock-private-key")
+    monkeypatch.setattr(
+        config,
+        "ME_EVM_ACTIVITY_ANCHOR_ADDRESS",
+        "0x1111111111111111111111111111111111111111",
+    )
+    monkeypatch.setattr(config, "ME_EVM_CHAIN_ID", 400)
+
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "evm_anchor_test",
+            "description": "mock EVM anchor",
+            "severity": "info",
+            "payload": {"test": True},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    activity = created.json()
+
+    tx_hash = "0x" + "a" * 64
+    calls = []
+
+    def fake_broadcast(
+        agent_uuid,
+        record_hash,
+        prev_hash,
+        on_broadcast=None,
+        on_prepared=None,
+    ):
+        calls.append(agent_uuid)
+        if on_prepared:
+            on_prepared(tx_hash, 7, "0x1234")
+        if on_broadcast:
+            on_broadcast(tx_hash)
+        return {
+            "agent_id_bytes32": "0x" + "1" * 64,
+            "record_hash": record_hash.removeprefix("0x"),
+            "prev_hash": prev_hash.removeprefix("0x"),
+            "chain_id": 400,
+            "contract_address": "0x1111111111111111111111111111111111111111",
+            "tx_hash": tx_hash,
+            "block_number": 12345,
+            "block_hash": "0x" + "b" * 64,
+            "status": "confirmed",
+            "verified": True,
+        }
+
+    monkeypatch.setattr(
+        evm_anchor, "broadcast_activity_anchor", fake_broadcast
+    )
+
+    url = f"/api/v1/activities/{activity['id']}/anchor/evm"
+
+    first = client.post(url, headers=owner_headers)
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "confirmed"
+    assert first.json()["verified"] is True
+    assert first.json()["tx_hash"] == tx_hash
+    assert first.json()["block_number"] == 12345
+    assert len(calls) == 1
+
+    repeated = client.post(url, headers=owner_headers)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["id"] == first.json()["id"]
+    assert len(calls) == 1
+
+
+def test_evm_anchor_non_owner_forbidden(client, owner_headers, agent_id):
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "evm_owner_test",
+            "description": "owner authorization test",
+            "severity": "info",
+            "payload": {},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    stranger_headers = _auth_headers(Account.create())
+    response = client.post(
+        f"/api/v1/activities/{created.json()['id']}/anchor/evm",
+        headers=stranger_headers,
+    )
+    assert response.status_code == 403, response.text
+
+
+def test_evm_anchor_pending_approval_rejected(
+    client, owner_headers, agent_id
+):
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "evm_approval_test",
+            "description": "approval must happen first",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["status"] == "pending_approval"
+
+    response = client.post(
+        f"/api/v1/activities/{created.json()['id']}/anchor/evm",
+        headers=owner_headers,
+    )
+    assert response.status_code == 409, response.text
+
+
+def test_evm_anchor_recovery_success_without_rebroadcast(
+    client, owner_headers, agent_id, monkeypatch
+):
+    monkeypatch.setattr(config, "ME_EVM_RPC_URL", "https://mock.invalid")
+    monkeypatch.setattr(config, "ME_EVM_PRIVATE_KEY", "mock-private-key")
+    monkeypatch.setattr(
+        config, "ME_EVM_ACTIVITY_ANCHOR_ADDRESS",
+        "0x1111111111111111111111111111111111111111",
+    )
+    monkeypatch.setattr(config, "ME_EVM_CHAIN_ID", 400)
+
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "evm_recovery_test",
+            "description": "recover previously broadcast transaction",
+            "severity": "info",
+            "payload": {"recovery": True},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    activity = created.json()
+    tx_hash = "0x" + "c" * 64
+
+    db = TestingSession()
+    try:
+        db.add(EvmAnchor(
+            activity_id=activity["id"],
+            agent_id=agent_id,
+            agent_id_bytes32="0x" + "1" * 64,
+            record_hash=activity["record_hash"].removeprefix("0x"),
+            prev_hash=activity["prev_hash"].removeprefix("0x"),
+            chain_id=400,
+            contract_address="0x1111111111111111111111111111111111111111",
+            tx_hash=tx_hash,
+            status="broadcast",
+            verified=False,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    recovered = []
+
+    def fake_confirm(agent_uuid, record_hash, prev_hash, supplied_tx_hash):
+        recovered.append((agent_uuid, record_hash, prev_hash, supplied_tx_hash))
+        return {
+            "agent_id_bytes32": "0x" + "1" * 64,
+            "record_hash": record_hash.removeprefix("0x"),
+            "prev_hash": prev_hash.removeprefix("0x"),
+            "chain_id": 400,
+            "contract_address": "0x1111111111111111111111111111111111111111",
+            "tx_hash": tx_hash,
+            "block_number": 123,
+            "block_hash": "0x" + "b" * 64,
+            "status": "confirmed",
+            "verified": True,
+        }
+
+    def no_rebroadcast(*args, **kwargs):
+        raise AssertionError("Recovery must never broadcast a second transaction")
+
+    monkeypatch.setattr(evm_anchor, "confirm_activity_anchor", fake_confirm)
+    monkeypatch.setattr(evm_anchor, "broadcast_activity_anchor", no_rebroadcast)
+
+    response = client.post(
+        f"/api/v1/activities/{activity['id']}/anchor/evm",
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "confirmed"
+    assert response.json()["verified"] is True
+    assert response.json()["tx_hash"] == tx_hash
+    assert len(recovered) == 1
+
+    db = TestingSession()
+    try:
+        stored_activity = db.get(Activity, activity["id"])
+        assert stored_activity.status == "anchored"
+
+        audit_entry = (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.resource == f"activity:{activity['id']}",
+                AuditLog.action == "activity.evm_anchor.recovered",
+            )
+            .first()
+        )
+        assert audit_entry is not None
+        assert audit_entry.details["tx_hash"] == tx_hash
+        assert audit_entry.details["verified"] is True
+    finally:
+        db.close()
+    assert recovered[0][3] == tx_hash
+
+
+def test_evm_anchor_recovery_failure_does_not_rebroadcast(
+    client, owner_headers, agent_id, monkeypatch
+):
+    monkeypatch.setattr(config, "ME_EVM_RPC_URL", "https://mock.invalid")
+    monkeypatch.setattr(config, "ME_EVM_PRIVATE_KEY", "mock-private-key")
+    monkeypatch.setattr(
+        config, "ME_EVM_ACTIVITY_ANCHOR_ADDRESS",
+        "0x1111111111111111111111111111111111111111",
+    )
+    monkeypatch.setattr(config, "ME_EVM_CHAIN_ID", 400)
+
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "evm_recovery_failure_test",
+            "description": "reject invalid recovery",
+            "severity": "info",
+            "payload": {"recovery": False},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    activity = created.json()
+    tx_hash = "0x" + "d" * 64
+
+    db = TestingSession()
+    try:
+        db.add(EvmAnchor(
+            activity_id=activity["id"],
+            agent_id=agent_id,
+            agent_id_bytes32="0x" + "1" * 64,
+            record_hash=activity["record_hash"].removeprefix("0x"),
+            prev_hash=activity["prev_hash"].removeprefix("0x"),
+            chain_id=400,
+            contract_address="0x1111111111111111111111111111111111111111",
+            tx_hash=tx_hash,
+            status="broadcast",
+            verified=False,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    def failed_recovery(*args, **kwargs):
+        raise evm_anchor.EvmAnchorError("Transaction sender is not authorized")
+
+    def no_rebroadcast(*args, **kwargs):
+        raise AssertionError("Failed recovery must not trigger another broadcast")
+
+    monkeypatch.setattr(evm_anchor, "confirm_activity_anchor", failed_recovery)
+    monkeypatch.setattr(evm_anchor, "broadcast_activity_anchor", no_rebroadcast)
+
+    response = client.post(
+        f"/api/v1/activities/{activity['id']}/anchor/evm",
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 503, response.text
+    assert "not authorized" in response.json()["detail"]
+
+
+def test_local_hardhat_evm_api_integration(
+    client, owner_headers, monkeypatch
+):
+    """Real FastAPI -> SQLite -> Hardhat contract integration."""
+    import json
+    import re
+
+    if os.environ.get("RUN_LOCAL_EVM_INTEGRATION") != "1":
+        pytest.skip("Set RUN_LOCAL_EVM_INTEGRATION=1 to run")
+
+    root = Path(__file__).resolve().parents[2]
+    deployment_path = root / "contracts" / "deployments" / "localhost.json"
+    hardhat_config_path = root / "contracts" / "hardhat.config.js"
+
+    assert deployment_path.exists(), "Local contract deployment file missing"
+    assert hardhat_config_path.exists(), "Hardhat config file missing"
+
+    deployment = json.loads(deployment_path.read_text())
+    contract_address = deployment["contracts"]["ActivityAnchor"]
+    chain_id = int(deployment["chainId"])
+
+    config_text = hardhat_config_path.read_text()
+    keys = re.findall(r'"(0x[a-fA-F0-9]{64})"', config_text)
+    assert keys, "Local Hardhat development key not found in config"
+
+    monkeypatch.setattr(config, "ME_EVM_RPC_URL", "http://127.0.0.1:8545")
+    monkeypatch.setattr(config, "ME_EVM_CHAIN_ID", chain_id)
+    monkeypatch.setattr(
+        config, "ME_EVM_ACTIVITY_ANCHOR_ADDRESS", contract_address
+    )
+    monkeypatch.setattr(config, "ME_EVM_PRIVATE_KEY", keys[0])
+
+    assert int(evm_anchor._rpc("eth_chainId", []), 16) == chain_id
+    assert evm_anchor._rpc("eth_getCode", [contract_address, "latest"]) != "0x"
+
+    agent_wallet = Account.create()
+    created_agent = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Local EVM Integration Agent",
+            "description": "Real local Hardhat integration test",
+            "agent_wallet": agent_wallet.address,
+            "category": "integration-test",
+            "approval_threshold": 1,
+            "owners": [OWNER.address, OWNER2.address],
+        },
+        headers=owner_headers,
+    )
+    assert created_agent.status_code == 201, created_agent.text
+    agent_id = created_agent.json()["id"]
+
+    created_activity = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "local_evm_integration",
+            "description": "Verify real local EVM anchoring",
+            "severity": "info",
+            "payload": {"integration": True},
+        },
+        headers=owner_headers,
+    )
+    assert created_activity.status_code == 201, created_activity.text
+    activity_id = created_activity.json()["id"]
+
+    anchored = client.post(
+        f"/api/v1/activities/{activity_id}/anchor/evm",
+        headers=owner_headers,
+    )
+    assert anchored.status_code == 200, anchored.text
+    result = anchored.json()
+
+    assert result["status"] == "confirmed"
+    assert result["verified"] is True
+    assert result["tx_hash"].startswith("0x")
+    assert len(result["tx_hash"]) == 66
+    assert result["block_number"] > 0
+
+    receipt = evm_anchor._rpc(
+        "eth_getTransactionReceipt", [result["tx_hash"]]
+    )
+    assert receipt is not None
+    assert int(receipt["status"], 16) == 1
+    assert receipt["to"].lower() == contract_address.lower()
+
+    repeated = client.post(
+        f"/api/v1/activities/{activity_id}/anchor/evm",
+        headers=owner_headers,
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["tx_hash"] == result["tx_hash"]
+
+def test_evm_anchor_anchored_activity_without_approval_is_rejected(
+    client, owner_headers, agent_id
+):
+    created = client.post(
+        f"/api/v1/agents/{agent_id}/activities",
+        json={
+            "action_type": "approval_bypass_test",
+            "description": "Must not bypass approval",
+            "severity": "warning",
+            "requires_approval": True,
+            "payload": {"test": "approval-bypass"},
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    activity_id = created.json()["id"]
+
+    db = TestingSession()
+    try:
+        activity = db.get(Activity, activity_id)
+        assert activity is not None
+        activity.status = "anchored"
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.post(
+        f"/api/v1/activities/{activity_id}/anchor/evm",
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 409
+    assert "approved approval record" in response.json()["detail"]
