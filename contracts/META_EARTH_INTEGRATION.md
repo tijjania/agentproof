@@ -2,21 +2,29 @@
 
 ## Status (honest)
 
-- ✅ Contracts compile (Solidity 0.8.20) and **19/19 Hardhat tests pass** locally.
+- ✅ Contracts compile (Solidity 0.8.20) and **56/56 Hardhat tests pass** locally.
 - ✅ Meta Earth testnet Hub is **live and reachable** from this environment
   (verified 2026-12-02, height **5,639,316**, `catching_up: false`).
-- ❌ **NOT DEPLOYED to the Meta Earth testnet yet.** No funded deployer
-  wallet exists in this environment, and the Rollup EVM JSON-RPC endpoint
-  URL is not published in the verified facts available to us. No deployment
-  address or transaction hash exists — none is claimed anywhere in this repo.
-  See "How to deploy" below for the exact steps once a funded testnet wallet
-  is available.
+- ❌ **NOT DEPLOYED to the Meta Earth testnet yet.** Phase 5 deployment
+  preparation is complete (preflight-validated deploy script, read-only
+  verification script covering all three contracts' deployment
+  receipts, bytecode, and roles, and the complete deployment runbook
+  in `DEPLOYMENT.md` — start there for deployment); deployment itself
+  requires a funded dedicated deployer wallet and explicit approval.
+  Verification through the configured RPC is RPC-based verification,
+  not independent verification; see `DEPLOYMENT.md` for what
+  genuinely independent verification requires.
+  EVM testnet: chain ID 400, RPC `http://118.175.0.249:8545` (plain HTTP —
+  see the RPC trust warning in `DEPLOYMENT.md`). No deployment address or
+  transaction hash exists — none is claimed anywhere in this repo.
 
 ## Verified network facts (2026-12-02)
 
 | Item | Value |
 |---|---|
-| Chain ID | `mechain_400-1` |
+| Hub chain ID | `mechain_400-1` |
+| EVM chain ID | `400` |
+| EVM JSON-RPC | `http://118.175.0.249:8545` (plain HTTP; see `DEPLOYMENT.md`) |
 | Token | MEC (1 MEC = 1,000,000 umec) |
 | Block time | ~3 s |
 | Tendermint RPC | https://beta-hub-26657.explorer-testnet.me |
@@ -47,7 +55,7 @@ Meta Earth is a modular network:
    `AgentRegistry`, `ActivityAnchor`, `Reputation`. They are deployed with
    Hardhat/ethers against the Rollup's EVM JSON-RPC endpoint — the same
    tooling as any Ethereum-compatible chain. The Hub Tendermint RPC is
-   **not** an EVM endpoint and must never be used as an `ME_RPC_URL`.
+   **not** an EVM endpoint and must never be used as an `ME_EVM_RPC_URL`.
 
 3. **Data-availability layer — Celestia-based (per Meta Earth docs).**
    The Rollup posts its data to the DA layer; AgentProof does not interact
@@ -64,7 +72,8 @@ ActivityAnchor.anchorActivity(agentId, recordHash, prevHash)   ← Rollup EVM
 Anchor row: me_block_height + me_block_hash from live Hub checkpoint
    │  (GET /api/v1/activities/{id}/anchor)
    ▼
-Explorer verification: https://www.explorer-testnet.me
+Hub checkpoint lookup: https://www.explorer-testnet.me (Hub only;
+   not EVM contract verification — see DEPLOYMENT.md)
 ```
 
 ## How the backend checkpoints against live blocks
@@ -83,50 +92,51 @@ The backend (`backend/`, see `API_CONTRACT.md`) implements:
 
 ## Faucet steps (testnet MEC)
 
-1. Create a wallet (e.g. MetaMask, or `cast wallet new` / Hardhat account).
-2. Go to https://www.mec.me/en-US/faucet and request testnet MEC for the
-   deployer address.
-3. Confirm the balance on https://www.explorer-testnet.me.
-4. Export the deployer private key **only into a local `.env`** (never
-   commit it, never paste it into chat, never use a mainnet key).
+See `DEPLOYMENT.md` for the full procedure. In short: create **two**
+separate testnet wallets — a deployer (contract admin) and a backend
+service wallet (anchorer/oracle) — fund both with testnet MEC from
+https://www.mec.me/en-US/faucet, put only the deployer key in local
+`contracts/.env` as `PRIVATE_KEY`, only the service wallet **address**
+there as `SERVICE_WALLET_ADDRESS`, and the service wallet key only in
+the Render backend environment as `ME_EVM_PRIVATE_KEY`. Never commit
+a key, paste it into chat, or use a mainnet wallet.
 
 ## How to deploy (when a funded testnet wallet is available)
 
+`DEPLOYMENT.md` is the complete deployment runbook — wallet creation
+and funding, environment variables, deployment and verification
+commands, Render backend configuration, and recovery steps. Summary:
+
 ```bash
 cd contracts
-cp .env.example .env        # fill in ME_RPC_URL + PRIVATE_KEY (testnet only)
-npm install
+cp .env.example .env   # ME_EVM_RPC_URL, PRIVATE_KEY (dedicated testnet
+                       # deployer), SERVICE_WALLET_ADDRESS (backend anchorer)
+npm ci
 npx hardhat compile
-npx hardhat test            # 19 tests must pass first
-
-# 1. Confirm the Rollup EVM JSON-RPC URL from https://docs.mec.me
-#    (it is NOT the Hub Tendermint RPC https://beta-hub-26657...).
-# 2. Set ME_RPC_URL to that Rollup endpoint in .env.
+npx hardhat test       # 56 tests must pass first
 npx hardhat run scripts/deploy.js --network mechain
-#    → writes deployments/mechain.json ONLY with real returned addresses.
-#    → if the RPC/key is missing it exits NOT_DEPLOYED and writes nothing.
-
-# Example anchor (after deployment):
-ANCHOR_AGENT_ID=0x... ANCHOR_RECORD_HASH=0x... \
-  npx hardhat run scripts/anchor.js --network mechain
-#    → prints the REAL tx hash from the network.
+npx hardhat run scripts/verify-deployment.js --network mechain
 ```
 
-After a real deployment, update `deployments/mechain.json` (generated by the
-script — never hand-edited) and record the addresses + explorer links in
-`README.md` and the project summary. Until then, every deployment field in
-this repo reads `NOT_DEPLOYED`.
+The deploy script is preflight-validated (chain ID 400, dev-key
+rejection, deployer/anchorer separation, balance) and writes
+`deployments/mechain.json` only after on-chain verification of all
+three contracts. The verify script re-checks deployment receipts,
+bytecode, and roles for AgentRegistry, ActivityAnchor, and
+Reputation. That verification is RPC-based — answers come from the
+configured RPC endpoint — not independent verification; see
+`DEPLOYMENT.md`.
 
 ## What is NOT claimed
 
-- No contract is deployed to any Meta Earth network as of 2026-12-02.
+- No contract is deployed to any Meta Earth network as of this writing.
 - No transaction hash, block number, or contract address for Meta Earth
   exists in this repo. Any such value appearing in docs or code is a
   placeholder and is labelled as such.
-- The `mechain` network entry in `hardhat.config.js` defaults its URL to
-  the Hub Tendermint RPC only as a placeholder so the config loads; the
-  deploy script refuses to run against it without a real EVM endpoint and
-  key. Replace `ME_RPC_URL` with the Rollup JSON-RPC URL before deploying.
+- The `mechain` network in `hardhat.config.js` uses `ME_EVM_RPC_URL`
+  (chain ID 400) — never the Hub Tendermint RPC. The deploy script
+  refuses to run without a valid endpoint, deployer key, and separate
+  service wallet. See `DEPLOYMENT.md`.
 
 ## HARBOR note
 

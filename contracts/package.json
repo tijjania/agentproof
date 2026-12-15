@@ -1,1 +1,31 @@
-{"description":"AgentProof smart contracts — Meta Earth HARBOR Hackathon 2026","devDependencies":{"@nomicfoundation/hardhat-toolbox":"^5.0.0","dotenv":"^16.4.5","hardhat":"^2.22.0"},"license":"MIT","name":"agentproof-contracts","scripts":{"compile":"hardhat compile","deploy:local":"hardhat run scripts/deploy.js","deploy:mechain":"hardhat run scripts/deploy.js --network mechain","test":"hardhat test"},"version":"0.1.0"}
+{
+  "description": "AgentProof smart contracts — Meta Earth HARBOR Hackathon 2026",
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "dotenv": "^16.4.5",
+    "hardhat": "^2.22.0"
+  },
+  "license": "MIT",
+  "name": "agentproof-contracts",
+  "scripts": {
+    "compile": "hardhat compile",
+    "deploy:local": "hardhat run scripts/deploy.js",
+    "deploy:mechain": "hardhat run scripts/deploy.js --network mechain",
+    "test": "hardhat test",
+    "verify:mechain": "hardhat run scripts/verify-deployment.js --network mechain"
+  },
+  "version": "0.1.0",
+  "overrides": {
+    "lodash": "^4.18.1",
+    "ws@>=8.0.0 <8.23.0": "^8.23.2",
+    "tmp": "^0.2.7",
+    "serialize-javascript": "^7.1.5",
+    "bn.js@4.11.6": "^4.12.5",
+    "cookie": "^0.7.2",
+    "mocha@^11.8.0": {
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.8",
+      "diff": "^8.0.4"
+    }
+  }
+}

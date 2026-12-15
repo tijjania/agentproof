@@ -8,11 +8,11 @@ the full architecture and the honest deployment status.
 
 ## Deployment status
 
-**NOT_DEPLOYED** — contracts compile and all 19 Hardhat tests pass
+**NOT_DEPLOYED** — contracts compile and all 56 Hardhat tests pass
 locally, but no contract has been deployed to the Meta Earth testnet:
 no funded deployer wallet exists in this environment. No address or
-transaction hash is claimed anywhere in this repo. Deployment commands
-are in `META_EARTH_INTEGRATION.md`.
+transaction hash is claimed anywhere in this repo. `DEPLOYMENT.md`
+is the complete deployment runbook.
 
 ## Contracts
 
@@ -61,27 +61,53 @@ and mirrors the result on-chain via the oracle address.
 
 ```bash
 cd contracts
-npm install
+npm ci
 npx hardhat compile
-npx hardhat test        # 19 tests, all passing
+npx hardhat test        # 56 tests, all passing
 ```
 
 ## Deploy (testnet — requires a funded wallet)
 
+Commands below assume Git Bash (Windows) or any POSIX shell.
+`DEPLOYMENT.md` is the complete runbook — read it before deploying.
+
 ```bash
-cp .env.example .env    # set ME_RPC_URL (Rollup EVM JSON-RPC, NOT the Hub
-                        # Tendermint RPC) and PRIVATE_KEY (testnet only)
+cp .env.example .env    # ME_EVM_RPC_URL, PRIVATE_KEY (dedicated testnet
+                        # deployer), SERVICE_WALLET_ADDRESS (backend anchorer)
+npm ci
+npx hardhat compile
+npx hardhat test        # 56 tests must pass first
 npx hardhat run scripts/deploy.js --network mechain
-# writes deployments/mechain.json with REAL addresses only;
-# exits NOT_DEPLOYED (writes nothing) without RPC/key.
+npx hardhat run scripts/verify-deployment.js --network mechain
+# Preflight-validated; writes deployments/mechain.json only after
+# on-chain verification. Full runbook: DEPLOYMENT.md.
 ```
 
-See `META_EARTH_INTEGRATION.md` for faucet steps and the full procedure.
+See `DEPLOYMENT.md` for the complete deployment runbook (wallet
+setup, funding, deployment, verification, backend configuration,
+recovery) and `META_EARTH_INTEGRATION.md` for the architecture.
 
 ## Scripts
 
-- `scripts/deploy.js` — deploys all three contracts, writes
-  `deployments/<network>.json` with real addresses only.
+- `scripts/deploy.js` — preflight-validated deployment of all three
+  contracts with post-deployment on-chain verification; writes
+  `deployments/<network>.json` (addresses, tx hashes, ABI) only after
+  verification passes.
+- `scripts/verify-deployment.js` — read-only verification of all three
+  deployed contracts (AgentRegistry, ActivityAnchor, Reputation):
+  deployment transaction receipts (status 1, contract-creation
+  destination, receipt contractAddress), deployed bytecode, and
+  contract roles (admin, anchorer, oracle), plus ActivityAnchor
+  genesis chain head. Targets come from `deployments/<network>.json`
+  or explicit `*_ADDRESS` / `*_DEPLOY_TX` / `DEPLOYER_ADDRESS` /
+  `SERVICE_WALLET_ADDRESS` env vars. This is RPC-based verification:
+  every answer comes from the configured RPC endpoint, so it proves
+  consistency with that endpoint's view of the chain — it is not
+  independent verification. See `DEPLOYMENT.md`, the complete
+  deployment runbook, for what genuinely independent verification
+  requires (a second trusted RPC or an official explorer).
+- `scripts/lib/deploy-utils.js` — pure validation/record/verification
+  helpers, unit-tested in `test/DeployUtils.test.js`.
 - `scripts/anchor.js` — example `anchorActivity` call; prints the real
   tx hash. Requires `deployments/<network>.json` + env vars
   `ANCHOR_AGENT_ID`, `ANCHOR_RECORD_HASH`, `ANCHOR_PREV_HASH`.
@@ -102,12 +128,14 @@ See `META_EARTH_INTEGRATION.md` for faucet steps and the full procedure.
 ## Test report
 
 ```
-npx hardhat test  →  19 passing
-  ActivityAnchor (7): first anchor, wrong-prev revert, duplicate revert,
-    only-anchorer, batch anchor, batch validation, verifyChain
-  AgentRegistry (7): register + event, duplicate revert, admin-only,
-    EIP-191 ownership verify, non-owner signer reject, suspend/reactivate,
-    multi-owner threshold validation
-  Reputation (5): update + event, >100 revert, clamp, only-oracle,
-    oracle rotation (admin-only)
+npx hardhat test  →  56 passing
+  ActivityAnchor, AgentRegistry, Reputation: contract behaviour
+  DeployUtils: env/chain-ID validation, dev-key rejection,
+    deployer/anchorer separation, deployment record, verification
+  Deployment: local deploy with separate deployer/anchorer,
+    constructor validation, anchorer-only anchoring
+  VerifyDeployment (16): deployment receipt checks (missing tx,
+    missing/failed receipt, wrong contractAddress, non-creation tx,
+    wrong deployer), bytecode and role verification, env/record
+    target resolution, full local three-contract verification
 ```
