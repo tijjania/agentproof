@@ -57,6 +57,7 @@ export function evmAnchorState(
   switch (anchor.status) {
     case "confirmed":
       return anchor.verified &&
+        anchor.chain_id === 400 &&
         isValidTxHash(anchor.tx_hash) &&
         anchor.block_number !== null &&
         isValidAddress(anchor.contract_address)

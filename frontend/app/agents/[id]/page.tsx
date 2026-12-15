@@ -230,7 +230,9 @@ export default function AgentDetailPage() {
           States: Not Anchored, Pending, Confirmed, Failed, Verification Error.
           A transaction hash is shown only when a real broadcast exists. No explorer
           link is shown because no official EVM explorer URL has been verified;
-          verification is RPC-based.
+          verification is RPC-based. State shown here is from this session;
+          the backend record is authoritative and re-clicking safely recovers
+          an existing anchor instead of broadcasting a duplicate.
         </p>
         <div className="row gap">
           {activities.slice(0, 5).map((a) => {
@@ -240,7 +242,13 @@ export default function AgentDetailPage() {
               <span key={a.id} className="row gap" style={{ alignItems: "center" }}>
                 <button
                   className="btn btn-small"
-                  disabled={offline || evmBusy === a.id || state === "confirmed"}
+                  disabled={
+                    offline ||
+                    evmBusy === a.id ||
+                    state === "confirmed" ||
+                    a.status === "pending_approval" ||
+                    a.status === "rejected"
+                  }
                   onClick={() => anchorEvm(a.id)}
                   aria-label={`EVM anchor ${a.action_type}`}
                 >
@@ -250,7 +258,16 @@ export default function AgentDetailPage() {
                   {EVM_ANCHOR_LABELS[state]}
                 </span>
                 {state === "confirmed" && record?.tx_hash ? (
-                  <code title={record.tx_hash}>{shortHash(record.tx_hash)}</code>
+                  <span className="muted small">
+                    tx <code title={record.tx_hash}>{shortHash(record.tx_hash)}</code>
+                    {" · block "}{record.block_number}
+                    {" · contract "}<code title={record.contract_address}>{shortAddr(record.contract_address)}</code>
+                    {" · record "}<code title={record.record_hash}>{shortHash(record.record_hash)}</code>
+                    {" · prev "}<code title={record.prev_hash}>{shortHash(record.prev_hash)}</code>
+                  </span>
+                ) : null}
+                {a.status === "pending_approval" || a.status === "rejected" ? (
+                  <span className="muted small">requires approved approval first</span>
                 ) : null}
               </span>
             );

@@ -57,6 +57,10 @@ describe("evmAnchorState", () => {
       evmAnchorState({ ...base, contract_address: "0x0000000000000000000000000000000000000000" }),
       "verification_error"
     );
+    assert.equal(
+      evmAnchorState({ ...base, chain_id: 31337 }),
+      "verification_error"
+    );
   });
 
   it("prepared/pending/broadcast are Pending", () => {

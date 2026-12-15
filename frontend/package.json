@@ -5,7 +5,7 @@
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
-  "description": "AgentProof \u2014 decentralized trust & accountability infrastructure for autonomous AI agents (Meta Earth HARBOR Hackathon 2026)",
+  "description": "AgentProof — decentralized trust & accountability infrastructure for autonomous AI agents (Meta Earth HARBOR Hackathon 2026)",
   "devDependencies": {
     "@types/node": "^20.14.0",
     "@types/react": "^18.3.3",
