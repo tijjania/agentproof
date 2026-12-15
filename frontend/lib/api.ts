@@ -243,6 +243,11 @@ export const api = {
     return req<Activity[]>(`/activities?${q.toString()}`);
   },
   anchorActivity: (id: string) => req<Anchor>(`/activities/${id}/anchor`, { method: "POST" }),
+  // Real EVM anchoring (ActivityAnchor on Meta Earth EVM Testnet,
+  // chain ID 400). Separate from the Hub checkpoint above; the
+  // backend returns 503 until contracts are deployed and configured.
+  anchorActivityEvm: (id: string) =>
+    req<import("./evm-anchor").EvmAnchor>(`/activities/${id}/anchor/evm`, { method: "POST" }),
   verifyActivity: (id: string) => req<{ valid: boolean; record_hash: string; payload_hash: string }>(`/activities/${id}/verify`),
   getReputation: (agentId: string) => req<Reputation>(`/agents/${agentId}/reputation`),
   recomputeReputation: (agentId: string) => req<Reputation>(`/agents/${agentId}/reputation/recompute`, { method: "POST" }),
