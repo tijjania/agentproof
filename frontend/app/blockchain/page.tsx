@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, EXPLORER_URL, formatDateTime, formatNumber, shortHash, type Anchor, type MetaEarthStatus } from "../../lib/api";
+import { api, EXPLORER_URL, formatDateTime, formatNumber, shortHash, type Anchor, type EvmStatus, type MetaEarthStatus } from "../../lib/api";
 import { RelativeTime } from "../../components/RelativeTime";
 import { getDemoAnchors, getDemoMetaEarth } from "../../lib/demo";
+import type { EvmAnchor } from "../../lib/evm-anchor";
 
 export default function BlockchainPage() {
   const [me, setMe] = useState<MetaEarthStatus | null>(null);
@@ -10,6 +11,8 @@ export default function BlockchainPage() {
   const [latestHeight, setLatestHeight] = useState<number | null>(null);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [evm, setEvm] = useState<EvmStatus | null>(null);
+  const [evmTxs, setEvmTxs] = useState<EvmAnchor[]>([]);
 
   useEffect(() => {
     (async () => {
@@ -18,6 +21,10 @@ export default function BlockchainPage() {
         setMe(status);
         setAnchors(txs.anchors);
         setLatestHeight(txs.latest_block_height);
+        try {
+          const [st, et] = await Promise.all([api.evmStatus(), api.listEvmTransactions(50)]);
+          setEvm(st); setEvmTxs(et.evm_anchors);
+        } catch { setEvm(null); }
       } catch {
         setOffline(true);
         const demo = getDemoMetaEarth();
@@ -68,7 +75,34 @@ export default function BlockchainPage() {
           </div>
 
           <div className="card mt">
-            <h2>Anchors &amp; transactions ({anchors.length})</h2>
+            <h2>Meta Earth EVM Testnet (chain ID 400) — smart-contract anchoring</h2>
+            <p className="muted small">Separate from Hub checkpoints above. A Hub checkpoint is never an EVM transaction.</p>
+            {evm ? (
+              <dl className="kv">
+                <dt>Deployment status</dt><dd>{evm.deployment_status}</dd>
+                <dt>Chain ID</dt><dd>{evm.chain_id}{evm.rpc_chain_id !== null ? ` (RPC reports ${evm.rpc_chain_id})` : ""}</dd>
+                <dt>RPC reachable</dt><dd>{evm.rpc_reachable ? "yes" : "no / not configured"}</dd>
+                <dt>Latest EVM block</dt><dd>{evm.latest_block_number !== null ? formatNumber(evm.latest_block_number) : "—"}</dd>
+                <dt>ActivityAnchor contract</dt><dd>{evm.activity_anchor_address ? <code>{evm.activity_anchor_address}</code> : "not deployed yet"}</dd>
+                <dt>Service wallet</dt><dd>{evm.service_wallet_address ? <code>{evm.service_wallet_address}</code> : "not configured"}</dd>
+                <dt>Service balance (wei)</dt><dd>{evm.service_wallet_balance_wei ?? "—"}</dd>
+              </dl>
+            ) : <p className="muted">EVM status unavailable (backend offline or endpoint not deployed yet). Contracts are not deployed until authorized deployment completes.</p>}
+            <h3>EVM anchor transactions ({evmTxs.length})</h3>
+            {evmTxs.length === 0 ? <p className="muted small">No EVM anchor transactions yet — none will be shown until a real transaction is broadcast and confirmed.</p> : (
+              <div className="table-wrap"><table className="table">
+                <thead><tr><th>Activity</th><th>Tx hash</th><th>Block</th><th>Contract</th><th>Status</th><th>Verified</th></tr></thead>
+                <tbody>{evmTxs.map((t) => (
+                  <tr key={t.id}><td><code>{t.activity_id.slice(0, 18)}…</code></td>
+                  <td>{t.tx_hash ? <code title={t.tx_hash}>{shortHash(t.tx_hash)}</code> : "—"}</td>
+                  <td>{t.block_number ?? "—"}</td><td><code title={t.contract_address}>{shortHash(t.contract_address)}</code></td>
+                  <td>{t.status}</td><td>{t.verified ? "yes" : "no"}</td></tr>))}
+                </tbody></table></div>
+            )}
+          </div>
+
+          <div className="card mt">
+            <h2>Hub anchors &amp; checkpoints ({anchors.length})</h2>
             <p className="muted small">Latest checkpointed block: {latestHeight ? formatNumber(latestHeight) : "—"}</p>
             {anchors.length === 0 ? <p className="muted">No anchors yet. Anchor an activity from an agent detail page.</p> : (
               <div className="table-wrap">

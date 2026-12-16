@@ -102,6 +102,20 @@ export interface ApiKey {
   last_used_at?: string | null;
 }
 
+export interface EvmStatus {
+  network: string;
+  chain_id: number;
+  configured: boolean;
+  deployment_status: string;
+  activity_anchor_address: string | null;
+  service_wallet_address: string | null;
+  service_wallet_balance_wei: string | null;
+  rpc_reachable: boolean;
+  rpc_chain_id: number | null;
+  latest_block_number: number | null;
+  note: string;
+}
+
 export interface MetaEarthStatus {
   chain_id: string;
   latest_block_height: number;
@@ -248,6 +262,11 @@ export const api = {
   // backend returns 503 until contracts are deployed and configured.
   anchorActivityEvm: (id: string) =>
     req<import("./evm-anchor").EvmAnchor>(`/activities/${id}/anchor/evm`, { method: "POST" }),
+  getEvmAnchor: (id: string) =>
+    req<import("./evm-anchor").EvmAnchor | null>(`/activities/${id}/anchor/evm`),
+  evmStatus: () => req<EvmStatus>("/blockchain/evm/status"),
+  listEvmTransactions: (limit = 50) =>
+    req<{ evm_anchors: import("./evm-anchor").EvmAnchor[] }>(`/blockchain/evm/transactions?limit=${limit}`),
   verifyActivity: (id: string) => req<{ valid: boolean; record_hash: string; payload_hash: string }>(`/activities/${id}/verify`),
   getReputation: (agentId: string) => req<Reputation>(`/agents/${agentId}/reputation`),
   recomputeReputation: (agentId: string) => req<Reputation>(`/agents/${agentId}/reputation/recompute`, { method: "POST" }),

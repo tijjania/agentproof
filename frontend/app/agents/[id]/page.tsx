@@ -42,6 +42,12 @@ export default function AgentDetailPage() {
         ]);
         if (cancelled) return;
         setAgent(a); setActivities(acts); setReputation(rep);
+        // Restore persisted EVM anchor state so refresh shows real status.
+        const restored: Record<string, EvmAnchor> = {};
+        await Promise.all(acts.map(async (act) => {
+          try { const rec = await api.getEvmAnchor(act.id); if (rec) restored[act.id] = rec; } catch { /* endpoint may predate deploy */ }
+        }));
+        if (!cancelled) setEvmAnchors(restored);
       } catch {
         if (cancelled) return;
         setOffline(true);
@@ -206,6 +212,15 @@ export default function AgentDetailPage() {
           ) : <p className="muted">No reputation record yet.</p>}
           <div className="row gap mt">
             <button className="btn btn-primary btn-small" disabled={busy || offline} onClick={verifyOwnership}>Verify ownership</button>
+            {agent.status === "suspended" ? (
+              <button className="btn btn-small" disabled={busy || offline} onClick={async () => { try { setAgent(await api.updateAgent(agent.id, { status: "active" } as Partial<Agent>)); setNote("Agent reactivated."); } catch (e) { setNote(e instanceof Error ? e.message : "Failed."); } }}>Reactivate agent</button>
+            ) : (
+              <button className="btn btn-small" disabled={busy || offline} onClick={async () => { try { setAgent(await api.updateAgent(agent.id, { status: "suspended" } as Partial<Agent>)); setNote("Agent suspended."); } catch (e) { setNote(e instanceof Error ? e.message : "Failed."); } }}>Suspend agent</button>
+            )}
+            <label className="muted small">Approval threshold{" "}
+              <input type="number" min={1} max={10} defaultValue={agent.approval_threshold} style={{ width: 56 }}
+                onBlur={async (e) => { const v = Number(e.target.value); if (v !== agent.approval_threshold) { try { setAgent(await api.updateAgent(agent.id, { approval_threshold: v } as Partial<Agent>)); setNote("Threshold updated."); } catch (err) { setNote(err instanceof Error ? err.message : "Failed."); } } }} />
+            </label>
           </div>
           <p className="muted small mt">Verify ownership: the agent wallet signs an EIP-191 challenge; the backend checks the signature against the registered agent wallet. Connected wallet: {connectedWallet ? shortAddr(connectedWallet) : "none"}.</p>
         </div>
@@ -230,9 +245,9 @@ export default function AgentDetailPage() {
           States: Not Anchored, Pending, Confirmed, Failed, Verification Error.
           A transaction hash is shown only when a real broadcast exists. No explorer
           link is shown because no official EVM explorer URL has been verified;
-          verification is RPC-based. State shown here is from this session;
-          the backend record is authoritative and re-clicking safely recovers
-          an existing anchor instead of broadcasting a duplicate.
+          verification is RPC-based. State is restored from the backend
+          record on reload; re-clicking safely recovers an existing anchor
+          instead of broadcasting a duplicate.
         </p>
         <div className="row gap">
           {activities.slice(0, 5).map((a) => {
