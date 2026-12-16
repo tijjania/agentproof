@@ -292,6 +292,26 @@ def anchor_activity(
 
 
 
+@router.get(
+    "/activities/{activity_id}/anchor/evm",
+    response_model=EvmAnchorOut | None,
+)
+def get_activity_evm_anchor(activity_id: str, db: Session = Depends(get_db)):
+    """Persisted EVM anchor state for dashboard reloads (null if none).
+
+    Read-only: never broadcasts. The backend record is authoritative.
+    """
+    activity = db.get(Activity, activity_id)
+    if activity is None:
+        raise HTTPException(status_code=404, detail="activity not found")
+    return (
+        db.query(EvmAnchor)
+        .filter(EvmAnchor.activity_id == activity_id)
+        .order_by(EvmAnchor.created_at.desc())
+        .first()
+    )
+
+
 @router.post(
     "/activities/{activity_id}/anchor/evm",
     response_model=EvmAnchorOut,
