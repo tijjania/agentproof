@@ -1,0 +1,20 @@
+[package]
+name = "private-checks-vault"
+version = "0.1.0"
+edition = "2021"
+description = "AgentProof Private Checks vault: TEE contract answering yes/no eligibility questions without exposing profile values."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wit-bindgen = "0.36"
+
+# The TEE contract is a WASM component. Build (requires the Terminal 3
+# vendored wit/deps host packages — see README.md in this folder):
+#   cargo build --release --target wasm32-wasip2
+# NOT compiled in the authoring VM (no cargo installed there); treat the
+# first local build as the verification step and fix any ABI drift against
+# the current Trinity release before registering.

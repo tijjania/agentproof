@@ -1,0 +1,19 @@
+{
+  "dependencies": {
+    "@terminal3/t3n-sdk": "5.49.0"
+  },
+  "description": "AgentProof Private Checks \u2014 Terminal 3 TEE vault eligibility checks with yes/no answers only. Plain Node service, isolated from the Next.js frontend because the T3 SDK WASM can break under bundlers.",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "agentproof-private-checks",
+  "private": true,
+  "scripts": {
+    "grant": "node scripts/grant.mjs",
+    "setup": "node scripts/admin-setup.mjs",
+    "start": "node src/server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

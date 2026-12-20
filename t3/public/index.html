@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentProof Private Checks — prove eligibility without exposing your data</title>
+<meta name="description" content="Let an AI agent answer yes/no eligibility questions about you — over 18, eligible country, income band — without ever seeing your private data. Built on Terminal 3.">
+<style>
+  :root{--bg:#070b16;--panel:#0d1424;--line:#1c2942;--text:#e8eefc;--muted:#93a4c4;--accent:#4f8cff;--accent2:#22d3a5}
+  *{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 80% -10%,#13234a 0,var(--bg) 55%);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:48px 20px 72px}
+  .badge{display:inline-block;padding:4px 12px;border:1px solid var(--line);border-radius:999px;color:var(--accent2);font-size:13px;letter-spacing:.04em}
+  h1{font-size:clamp(32px,6vw,54px);line-height:1.08;margin:18px 0 14px}
+  h1 .grad{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{color:var(--muted);font-size:18px;max-width:680px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:36px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}
+  .card h3{margin:0 0 8px;font-size:17px}.card p{margin:0;color:var(--muted);font-size:15px}
+  .num{font-size:34px;font-weight:700}.label{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+  ol{color:var(--muted);padding-left:20px}ol b{color:var(--text)}
+  .note{border-left:3px solid var(--accent);padding:10px 16px;background:rgba(79,140,255,.08);border-radius:0 12px 12px 0;color:var(--muted);font-size:15px}
+  .status{font-size:14px;color:var(--muted)} .status b{color:var(--accent2)}
+  footer{margin-top:48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:20px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="badge">AgentProof × Terminal 3</span>
+  <h1>Prove you're eligible.<br><span class="grad">Expose nothing.</span></h1>
+  <p class="lead">Creators, freelancers and ambassadors send ID screenshots, dates of birth and
+  income details to brands and programs just to prove eligibility. Private Checks replaces that:
+  your profile lives in a Terminal 3 confidential vault, and an AI agent can only ask it
+  yes/no questions.</p>
+
+  <div class="grid">
+    <div class="card"><h3>🔐 Private by design</h3><p>Your profile is stored inside a Terminal 3
+    TEE vault contract. AgentProof servers never see the plaintext — checks return booleans only.</p></div>
+    <div class="card"><h3>🎛️ You control access</h3><p>You grant the agent one function —
+    <code>check</code> — scoped and revocable at any time. No grant, no answers.</p></div>
+    <div class="card"><h3>🧾 Verifiable agent</h3><p>The checking agent is registered in AgentProof
+    with a public reputation and activity record, so verifiers know who answered.</p></div>
+  </div>
+
+  <h2>How it works</h2>
+  <ol>
+    <li><b>Create your DID</b> and store a private eligibility profile (country, date of birth,
+    KYC-status field, income band, wallet, handles) in the vault.</li>
+    <li><b>Grant the agent</b> permission to run checks — nothing else.</li>
+    <li><b>Share your proof link.</b> A brand or program asks: over 18? eligible country?
+    income band at least X? They get yes/no answers, never your data.</li>
+    <li><b>Revoke or forget</b> at any time. Your record, your call.</li>
+  </ol>
+
+  <p class="note"><b>Honest limit:</b> profile fields are <b>self-attested</b> by you. A
+  “KYC complete” answer means you marked it complete — it is not government-ID verification
+  and not verified KYC.</p>
+
+  <h2>Live traction</h2>
+  <p class="status">Terminal 3 integration: <b id="t3state">checking…</b></p>
+  <div class="grid">
+    <div class="card"><div class="num" id="dids">–</div><div class="label">Unique DIDs (hashed)</div></div>
+    <div class="card"><div class="num" id="checks">–</div><div class="label">Checks run on Terminal 3</div></div>
+    <div class="card"><div class="num" id="grants">–</div><div class="label">Grants created</div></div>
+  </div>
+  <p class="status">Numbers come from <code>/api/analytics</code> and count only real
+  Terminal 3-backed activity. They read zero until real users onboard — no demo or test
+  activity is ever counted as traction.</p>
+
+  <footer>AgentProof Private Checks · Built for the Terminal 3 Build+Scale Agent Micro Grant ·
+  <a href="/api/health">API health</a> · <a href="/api/analytics">Traction API</a></footer>
+</div>
+<script>
+  fetch("/api/status").then(r=>r.json()).then(d=>{
+    document.getElementById("t3state").textContent =
+      d.t3.state === "CONFIGURED" ? "live" : "not configured yet — onboarding opens once credentials are set";
+  }).catch(()=>{ document.getElementById("t3state").textContent = "unavailable"; });
+  fetch("/api/analytics").then(r=>r.json()).then(d=>{
+    document.getElementById("dids").textContent = d.traction.unique_dids;
+    document.getElementById("checks").textContent = d.traction.checks_run;
+    document.getElementById("grants").textContent = d.traction.grants_created;
+  }).catch(()=>{});
+</script>
+</body>
+</html>

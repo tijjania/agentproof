@@ -1,0 +1,30 @@
+// AgentProof Private Checks vault — contract world.
+//
+// Follows the official Terminal 3 walkthrough ("Write your TEE contract"):
+// the tenant-base world imports exactly three host capabilities — who is
+// calling, logging, and tenant KV maps. There is deliberately NO http
+// import: nothing this contract holds can be sent anywhere.
+//
+// The host packages under wit/deps/ (host:interfaces, host:tenant) are
+// vendored from the Trinity release the public testnet runs and must be
+// copied in before building — see README.md. They are not reproduced here.
+
+package agentproof:private-checks;
+
+world vault {
+    // Host capabilities (tenant-base). Names per the official walkthrough;
+    // confirm against the vendored wit/deps of the current release.
+    import host:tenant/tenant-context;
+    import host:tenant/kv-store;
+    import host:interfaces/logging;
+
+    export contracts;
+}
+
+interface contracts {
+    // Each function takes generic-input (JSON bytes) and returns JSON bytes
+    // on success or an error string naming the field, never the value.
+    store: func(input: list<u8>) -> result<list<u8>, string>;
+    check: func(input: list<u8>) -> result<list<u8>, string>;
+    forget: func(input: list<u8>) -> result<list<u8>, string>;
+}
