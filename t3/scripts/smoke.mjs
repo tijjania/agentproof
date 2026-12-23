@@ -20,7 +20,7 @@ const tenant = new sdk.TenantClient({
   baseUrl: sdk.NODE_URLS[config.t3Env], environment: config.t3Env,
 });
 const tail = config.contractId.split(":").slice(2).join(":");
-const profile = { country: "NG", date_of_birth: "2000-06-15", kyc_status: "complete", income_band: "1000_5000" };
+const profile = { country: "NG", date_of_birth: "2000-06-15", kyc_status: "complete", income_band: "1000_2999" };
 
 console.log("store :", await tenant.contracts.execute(tail, {
   version: config.contractVersion, functionName: "store", input: profile,
