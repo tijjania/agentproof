@@ -4,6 +4,10 @@
 // Env: T3N_API_KEY, ORG_DID, AGENT_DID, AGENT_API_KEY,
 //      T3_CONTRACT_ID, T3_CONTRACT_VERSION, T3_ENV.
 // Keys sign locally / via invoke; nothing secret is printed.
+import { readFileSync } from "node:fs";
+try { for (const l of readFileSync(new URL("../.env", import.meta.url), "utf8").split("\n")) {
+  const m = l.match(/^([A-Z_]+)=(.*)$/); if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
+} } catch {}
 import { loadConfig, requireConfigured } from "../src/config.js";
 import { authenticateSession, grantCheckAccess, revokeAccess, invokeCheck } from "../src/t3-client.js";
 
