@@ -66,12 +66,15 @@ export async function adminSetup(config, { orgName = "AgentProof", agentName = "
   let agentDid = config.agentDid;
   let agentApiKey = null;
   if (!agentDid) {
-    const agent = await client.createAgent(orgDid, agentName, {
-      initialCredits: sdk.toBaseUnits(fundCredits),
-    });
+    // No initialCredits: that funds from the organisation's own balance,
+    // which is zero for a new org and has no self-service top-up, so
+    // creation fails with insufficient credit. Fund from the tenant's
+    // own balance instead (official docs: create-organisation step 3).
+    const agent = await client.createAgent(orgDid, agentName);
     agentDid = agent.agentDid.value;
     agentApiKey = agent.apiKey; // shown once — operator stores it, we do not
-  } else if (fundCredits > 0) {
+  }
+  if (fundCredits > 0) {
     await client.fundAgent(agentDid, sdk.toBaseUnits(fundCredits));
   }
 
