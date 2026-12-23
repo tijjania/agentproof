@@ -43,3 +43,20 @@ Node core (`t3/src/profile.js`) and carries its own unit tests, but neither
 - Errors name the field, never the value. Nothing sensitive in logs.
 - Profile fields are self-attested; `kyc_status: "complete"` is never
   verified KYC.
+
+
+---
+
+## Build status (2026-12-20) — supersedes "Honest status" above
+
+On 2026-12-20 this source was
+reconciled to the official `Terminal-3/agent-vault-starter` ABI
+(`wit/deps/` vendored: host:interfaces@2.4.0, host:tenant@2.0.0),
+`cargo test` passed 3/3, and
+`cargo build --release --target wasm32-wasip2` produced
+`target/wasm32-wasip2/release/private_checks_vault.wasm`
+(176,012 bytes, SHA-256
+`5b3bb4c49ad9b34927190c0c0b1b93e72ba7dc02d7fec1f749a3e03363c8c228`).
+`src/logic.rs` is byte-identical to the pushed source. Compiling is not
+registering: nothing was registered or invoked on testnet. `LICENSE`/`NOTICE` here are the
+Apache-2.0 attribution for the vendored official `wit/deps/`.

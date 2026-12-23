@@ -1,0 +1,57 @@
+# AgentProof Private Checks (Terminal 3) — Render Blueprint.
+#
+# Deploy in one step: Render Dashboard -> New -> Blueprint -> connect
+# tijjania/agentproof, branch feat/t3-private-checks, and set the
+# Blueprint Path to: t3/render.yaml
+# (Kept inside t3/ so it never touches the existing AgentProof backend
+# service, which is managed separately.)
+#
+# No secret values live in this file. Every credential below is
+# sync: false, meaning Render prompts for it at deploy time and stores
+# it only in the service environment. Until they are all set, the
+# service honestly reports NOT_CONFIGURED and makes no Terminal 3 calls.
+#
+# PORT is injected by Render automatically; t3/src/config.js already
+# reads process.env.PORT, so it is deliberately not set here.
+
+services:
+  - type: web
+    name: agentproof-private-checks
+    runtime: node
+    plan: free
+    branch: feat/t3-private-checks
+    rootDir: t3
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      # sandbox | testnet | production (non-secret)
+      - key: T3_ENV
+        value: testnet
+      # Developer/tenant key claimed at terminal3.io/claim-page (shown once).
+      - key: T3N_API_KEY
+        sync: false
+      # From: node scripts/admin-setup.mjs
+      - key: ORG_DID
+        sync: false
+      - key: AGENT_DID
+        sync: false
+      # Agent API key printed ONCE by admin-setup.
+      - key: AGENT_API_KEY
+        sync: false
+      # Registered vault contract (see t3/contract/README.md).
+      - key: T3_CONTRACT_ID
+        sync: false
+      - key: T3_CONTRACT_VERSION
+        sync: false
+      # Optional JSONL traction store (hashed DIDs only). Leave unset on
+      # the free tier: the disk is ephemeral, so analytics run in memory
+      # and reset on restart/redeploy. Terminal 3's own activity log and
+      # signed usage report remain the durable traction evidence.
+      - key: T3_ANALYTICS_FILE
+        sync: false

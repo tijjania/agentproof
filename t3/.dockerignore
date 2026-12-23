@@ -1,0 +1,14 @@
+# Keep the image small and secret-free.
+node_modules
+.env
+.env.*
+!.env.example
+*.jsonl
+npm-debug.log*
+# Not needed at runtime: Rust vault source, tests, local docs.
+contract
+test
+README.md
+render.yaml
+Dockerfile
+.dockerignore

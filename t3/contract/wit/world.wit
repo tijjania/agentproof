@@ -1,30 +1,41 @@
 // AgentProof Private Checks vault — contract world.
 //
-// Follows the official Terminal 3 walkthrough ("Write your TEE contract"):
-// the tenant-base world imports exactly three host capabilities — who is
-// calling, logging, and tenant KV maps. There is deliberately NO http
-// import: nothing this contract holds can be sent anywhere.
+// Reconciled 2026-12-20 in this build copy only, against the official
+// Terminal 3 walkthrough + Terminal-3/agent-vault-starter reference
+// (host packages vendored from Trinity release testnet-v1.0.12:
+// host:interfaces@2.4.0, host:tenant@2.0.0 — see wit/deps/).
+// Changes vs the pushed source: package agentproof:private-checks ->
+// z:private-checks@0.1.0, world vault -> private-checks, versioned
+// imports, kv-store is host:interfaces/kv-store (not host:tenant/kv-store),
+// and each function takes the generic-input envelope (not list<u8>).
 //
-// The host packages under wit/deps/ (host:interfaces, host:tenant) are
-// vendored from the Trinity release the public testnet runs and must be
-// copied in before building — see README.md. They are not reproduced here.
+// tenant-base only: no HTTP, so a stored profile can never leave the
+// enclave through this contract.
+package z:private-checks@0.1.0;
 
-package agentproof:private-checks;
-
-world vault {
-    // Host capabilities (tenant-base). Names per the official walkthrough;
-    // confirm against the vendored wit/deps of the current release.
-    import host:tenant/tenant-context;
-    import host:tenant/kv-store;
-    import host:interfaces/logging;
+world private-checks {
+    import host:tenant/tenant-context@2.0.0;
+    import host:interfaces/logging@2.4.0;
+    import host:interfaces/kv-store@2.4.0;
 
     export contracts;
 }
 
 interface contracts {
-    // Each function takes generic-input (JSON bytes) and returns JSON bytes
-    // on success or an error string naming the field, never the value.
-    store: func(input: list<u8>) -> result<list<u8>, string>;
-    check: func(input: list<u8>) -> result<list<u8>, string>;
-    forget: func(input: list<u8>) -> result<list<u8>, string>;
+    // Uniform 3-field envelope used by every node-callable contract.
+    //   input        — JSON arguments for this function, as bytes
+    //   user-profile — None for tenant contracts (resolved host-side)
+    //   context      — node-minted DynamicContext (trusted), as bytes
+    record generic-input {
+        input:        option<list<u8>>,
+        user-profile: option<list<u8>>,
+        context:      option<list<u8>>,
+    }
+
+    // The user saves their own profile. Refused on a delegated call.
+    store:  func(req: generic-input) -> result<list<u8>, string>;
+    // Yes/no answers about the calling user's profile. Never a value.
+    check:  func(req: generic-input) -> result<list<u8>, string>;
+    // The user deletes their own profile. Refused on a delegated call.
+    forget: func(req: generic-input) -> result<list<u8>, string>;
 }
